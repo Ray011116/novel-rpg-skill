@@ -1,0 +1,86 @@
+{
+  "title": "《潮井街的第二份工钱》",
+  "setting": "# 《潮井街的第二份工钱》\n\n原创异世界小队冒险与生活。潮井街用收雾卷给粮窖除潮，每张只能用一次。转生身份自选，严肃、轻松皆可。\n",
+  "opening": {
+    "volume": "第一卷 · 井里的天气",
+    "chapter": "一 · 一张纸的重量",
+    "text": "店主把报酬掰成了两堆铜角，按住其中一堆：“粮窖干了才付第二份。”墙脚的面粉已经结成细小的白石子。\n\n队友弥砂把仅剩的收雾卷绑上手腕。她没问你接不接，只把自己磨薄的鞋跟抬起来给你看。井底传来三下敲击。明明约好的是两下。"
+  },
+  "facts": [
+    {
+      "key": "character:player",
+      "value": "默认人物为潮井街新入行的护送工。辨识潮沟水路 +2，使用收雾卷搭临时支撑 +2。修鞋费对你有什么意义，由玩家补写。转生可选。",
+      "audience": ["player"],
+      "tags": ["人物卡", "熟练度", "收雾卷"]
+    },
+    {
+      "key": "scene",
+      "value": "潮井街粮窖口，谈工钱，井下三响。",
+      "audience": [
+        "*"
+      ],
+      "tags": [],
+      "pinned": true
+    },
+    {
+      "key": "scroll",
+      "value": "1",
+      "audience": [
+        "*"
+      ],
+      "tags": [
+        "收雾卷",
+        "库存"
+      ],
+      "pinned": false
+    },
+    {
+      "key": "promise",
+      "value": "第二份工钱如何分给弥砂，尚待玩家亲口约定。",
+      "audience": [
+        "player",
+        "misa"
+      ],
+      "tags": [
+        "报酬"
+      ],
+      "pinned": false
+    },
+    {
+      "key": "misa-goal",
+      "value": "弥砂想拿工钱修鞋；井下若有人，她优先拉人。",
+      "audience": [
+        "misa"
+      ],
+      "tags": [],
+      "pinned": false
+    },
+    {
+      "key": "rule",
+      "value": "收雾卷吸取接触的水汽，饱和后变硬可承重。",
+      "audience": [
+        "*"
+      ],
+      "tags": [],
+      "pinned": false
+    },
+    {
+      "key": "third-knock",
+      "value": "店主曾私下请主角留意失踪的封蜡样本，弥砂没有听见。",
+      "audience": [
+        "player"
+      ],
+      "tags": [
+        "委托人"
+      ],
+      "pinned": false
+    },
+    {
+      "key": "truth",
+      "value": "第三响来自风门。封蜡浮在旧篦子旁；除潮、救货、追查封蜡可以各自落空。",
+      "audience": [],
+      "tags": [],
+      "pinned": false
+    }
+  ]
+}

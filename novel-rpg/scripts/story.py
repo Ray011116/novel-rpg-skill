@@ -1,0 +1,352 @@
+"""NovelRPG local command. JSON object from stdin or --input file; UTF-8."""
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import uuid
+import zipfile
+from contextlib import closing
+from pathlib import Path
+
+from engine import (
+    FORMAT,
+    RULES,
+    SCHEMA,
+    allowed,
+    branch_info,
+    change,
+    checked_page,
+    connect,
+    digest,
+    dump,
+    identifier,
+    make_page,
+    require,
+    snapshot,
+    trail,
+    validate_facts,
+)
+
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
+STARTERS = ("mystery", "romance", "fantasy")
+MUTATIONS = ("act", "note", "finish", "polish", "adopt", "correct")
+
+
+def build_opening(root, data):
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "story.sqlite"
+    # An existing work is never reset.
+    with path.open("xb"):
+        pass
+    db = sqlite3.connect(path)
+    try:
+        db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(f"PRAGMA user_version={FORMAT}")
+        seed = data.get("starter", "custom")
+        require(seed in (*STARTERS, "custom"), "Unknown starter")
+        template = (
+            json.loads((ASSETS / (seed + ".json")).read_text(encoding="utf-8"))
+            if seed != "custom"
+            else {}
+        )
+        node = uuid.uuid4().hex
+        facts = validate_facts(template.get("facts", []) + data.get("facts", []))
+        event = {"kind": "opening", "facts": facts}
+        (root / "正文").mkdir(exist_ok=True)
+        opening = data.get("opening", template.get("opening"))
+        if opening:
+            event["page"] = make_page(root, db, node, opening)
+        setting = data.get("setting", template.get("setting", "# 创作约定\n"))
+        require(isinstance(setting, str), "setting must be text")
+        if not (root / "设定.md").exists():
+            with (root / "设定.md").open("x", encoding="utf-8") as out:
+                out.write(setting)
+        db.execute("INSERT INTO nodes VALUES(?,?,?)", (node, None, dump(event)))
+        db.execute("INSERT INTO branches(name,head) VALUES('main',?)", (node,))
+        db.execute(
+            "INSERT INTO meta VALUES('title',?)",
+            (data.get("title", template.get("title", "新作")),),
+        )
+        db.execute("INSERT INTO meta VALUES('rules',?)", (RULES,))
+        db.commit()
+        return {
+            "branch": "main",
+            "head": node,
+            "title": data.get("title", template.get("title", "新作")),
+        }
+    except BaseException:
+        db.rollback()
+        db.close()
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        db.close()
+
+
+def publish_new(source, target):
+    if os.name == "nt":
+        source.rename(target)
+    else:
+        os.link(source, target)
+
+
+def init(root, data):
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "story.sqlite"
+    require(not path.exists(), "Work already exists; use resume")
+    # SQLite releases this creation lock even when a host process dies.
+    with closing(sqlite3.connect(root / ".novelrpg-init.lock")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        require(not path.exists(), "Work already exists; use resume")
+        with tempfile.TemporaryDirectory(dir=root, prefix=".novelrpg-build-") as tmp:
+            stage = Path(tmp)
+            result = build_opening(stage, data)
+            (root / "正文").mkdir(exist_ok=True)
+            for page in (stage / "正文").iterdir():
+                publish_new(page, root / "正文" / page.name)
+            if not (root / "设定.md").exists():
+                publish_new(stage / "设定.md", root / "设定.md")
+            publish_new(stage / "story.sqlite", path)
+        return result
+
+
+def packet(root, db, head, data):
+    viewer = data.get("viewer", "player")
+    facts, pages, actions, pending = snapshot(db, head)
+    query = data.get("query", "").casefold()
+
+    def matches(fact):
+        return (
+            allowed(fact, viewer)
+            and fact["value"] is not None
+            and (not query or query in dump(fact).casefold())
+        )
+
+    selected = [f for f in facts.values() if matches(f)]
+    limit = max(1, min(100, int(data.get("limit", 24))))
+    pinned = [f for f in selected if f.get("pinned")]
+    # Leave room for recent information too, even in long works.
+    recent = list(reversed(selected))
+    chosen = {f["key"]: f for f in (recent if query else pinned[: limit // 2] + recent)}
+    output = dict(facts=list(chosen.values())[:limit], matches=len(selected))
+    if viewer not in ("player", "gm"):
+        return output
+    output.update(head=head)
+    if pending and viewer == "gm":
+        output["pending"] = {"action": pending, **actions[pending]}
+    if pages and not query:
+        last = next(reversed(pages.values()))
+        output["last"] = {**last, "excerpt": checked_page(root, db, last)[-1200:]}
+    return output
+
+
+def export(root, db, head, req):
+    facts, pages, actions, _ = snapshot(db, head)
+    lines = [
+        "# " + db.execute("SELECT value FROM meta WHERE name='title'").fetchone()[0]
+    ]
+    previous = (None, None)
+    for page in pages.values():
+        if page["volume"] != previous[0]:
+            lines.append("## " + page["volume"])
+        if (page["volume"], page["chapter"]) != previous:
+            lines.append("### " + page["chapter"])
+        lines.append(checked_page(root, db, page))
+        previous = (page["volume"], page["chapter"])
+    if req.get("review"):
+        lines.append("## 游玩复盘")
+        for node, action in actions.items():
+            reveal = facts.get("reveal:" + node, {})
+            if (action.get("private") or action.get("roll", {}).get("hidden")) and not (
+                req.get("spoilers") or reveal.get("value") is True
+            ):
+                continue
+            lines.append(action["intent"])
+            if "result" in action:
+                r = action["result"]
+                lines.append(
+                    f"{action['roll']['stakes']} · d20 {r['raw']} · 熟练 {action['roll'].get('rank', 0):+d}"
+                    f" · 情境 {action['roll'].get('modifier', 0):+d} · 合计 {r['total']} / {r['target']} · {r['outcome']}"
+                )
+                if "opponent_raw" in r:
+                    lines.append(f"对手原骰 {r['opponent_raw']}")
+                if "corrects" in action:
+                    lines.append("更正依据：" + action["reason"])
+    return {"text": "\n\n".join(lines) + "\n"}
+
+
+def backup(root, db, target):
+    target = Path(target).resolve()
+    require(root not in target.parents, "Choose a destination outside the work")
+    require(not target.exists(), "Destination exists")
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        copy = Path(tmp) / "story.sqlite"
+        with closing(sqlite3.connect(copy)) as replica:
+            source = connect(root)
+            try:
+                source.backup(replica)
+            finally:
+                source.close()
+        # BEGIN IMMEDIATE on the main connection keeps database and manuscript references aligned.
+        packed = Path(tmp) / "book.zip"
+        with zipfile.ZipFile(packed, "x", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(copy, "story.sqlite")
+            for f in root.rglob("*"):
+                relative = f.relative_to(root)
+                if relative.parts[0].startswith(
+                    (".novelrpg-init.lock", ".novelrpg-build-")
+                ):
+                    continue
+                if relative.as_posix() in (
+                    "story.sqlite",
+                    "story.sqlite-wal",
+                    "story.sqlite-shm",
+                    "story.sqlite-journal",
+                ):
+                    continue
+                if f.is_file() and not f.is_symlink():
+                    archive.write(f, relative)
+        # Publish a complete ZIP without replacing a concurrently created backup.
+        publish_new(packed, target)
+    return {"archive": str(target)}
+
+
+def run(root, req):
+    op = req["op"]
+    if op == "init":
+        return init(root, req)
+    db = connect(root)
+    try:
+        writes = op in (*MUTATIONS, "fork", "mark", "archive", "backup", "switch")
+        db.execute("BEGIN IMMEDIATE" if writes else "BEGIN")
+        active = db.execute("SELECT value FROM meta WHERE name='active'").fetchone()
+        branch = req.get("branch", active[0] if active else "main")
+        info = branch_info(db, branch)
+        head = info["head"]
+        if op in MUTATIONS:
+            result = change(root, db, branch, req)
+        elif op == "role":
+            actor = identifier(req["viewer"], "role")
+            require(actor not in ("gm", "*", "player"), "Choose a named NPC")
+            packet_facts = packet(root, db, head, req)["facts"]
+            result = {"observations": [f["value"] for f in packet_facts]}
+        elif op in ("resume", "lookup"):
+            result = packet(root, db, head, req)
+            if req.get("viewer", "player") in ("player", "gm"):
+                result["branch"] = branch
+        elif op == "switch":
+            require(not info["archived"], "Branch archived")
+            db.execute("INSERT OR REPLACE INTO meta VALUES('active',?)", (branch,))
+            result = {"branch": branch, "head": head}
+        elif op == "read":
+            pages = snapshot(db, head)[1]
+            page = pages[req["slot"]]
+            result = {**page, "text": checked_page(root, db, page)}
+        elif op == "compare":
+            page = snapshot(db, head)[1][req["slot"]]
+            manuscript = (root / page["file"]).read_text(encoding="utf-8-sig")
+            accepted = db.execute(
+                "SELECT body FROM manuscript WHERE hash=?", (page["hash"],)
+            ).fetchone()[0]
+            result = {
+                "head": head,
+                "accepted": accepted,
+                "external": manuscript,
+                "observed": digest(manuscript),
+            }
+        elif op == "index":
+            result = {"pages": list(snapshot(db, head)[1].values())}
+        elif op == "setting":
+            result = {"text": (root / "设定.md").read_text(encoding="utf-8-sig")}
+        elif op == "history":
+            viewer = req.get("viewer", "player")
+            key = identifier(req["key"])
+            result = {
+                "changes": [
+                    dict(f, source=n)
+                    for n, e in trail(db, head)
+                    for f in e["facts"]
+                    if f["key"] == key and allowed(f, viewer)
+                ]
+            }
+        elif op == "list":
+            result = {
+                "branches": [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT * FROM branches WHERE archived=0 OR ?",
+                        (int(bool(req.get("include_archived"))),),
+                    )
+                ],
+                "marks": [dict(r) for r in db.execute("SELECT * FROM marks")],
+            }
+        elif op in ("mark", "fork"):
+            point = req.get("at", head)
+            if "mark" in req:
+                mark = db.execute(
+                    "SELECT node FROM marks WHERE name=?", (req["mark"],)
+                ).fetchone()
+                require(mark, "Unknown mark")
+                point = mark[0]
+            require(
+                any(n == point for n, _ in trail(db, head)),
+                "Point outside source branch",
+            )
+            name = identifier(req["name"])
+            if op == "mark":
+                db.execute("INSERT INTO marks VALUES(?,?)", (name, point))
+            else:
+                db.execute(
+                    "INSERT INTO branches(name,head,fresh_at) VALUES(?,?,?)",
+                    (name, point, point if req.get("retry_luck") else None),
+                )
+            result = {"name": name, "head": point}
+        elif op == "archive":
+            require(head == req["expected"], "Head changed")
+            db.execute(
+                "UPDATE branches SET archived=? WHERE name=?",
+                (int(req.get("archived", True)), branch),
+            )
+            result = {"head": head}
+        elif op == "backup":
+            result = backup(root, db, req["to"])
+        elif op == "export":
+            result = export(root, db, head, req)
+            if req.get("to"):
+                with Path(req["to"]).open("x", encoding="utf-8") as f:
+                    f.write(result["text"])
+                result = {"file": req["to"]}
+        else:
+            raise ValueError("Unknown operation: " + op)
+        db.commit()
+        return result
+    finally:
+        db.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--input", type=Path, help="UTF-8 JSON request; default stdin")
+    args = parser.parse_args()
+    try:
+        text = (
+            args.input.read_text(encoding="utf-8-sig")
+            if args.input
+            else sys.stdin.buffer.read().decode("utf-8-sig")
+        )
+        reply = run(args.work.resolve(), json.loads(text))
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
+        print(dump({"error": str(error)}))
+        return 1
+    print(dump(reply))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

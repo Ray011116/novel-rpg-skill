@@ -1,0 +1,72 @@
+{
+  "title": "《最后一张回声票》",
+  "setting": "# 《最后一张回声票》\n\n校园恋爱喜剧。学生电台周五停播。玩家演值日导播，可自填一句始终没敢播的话。少掷骰，人物心意归各自决定。\n",
+  "opening": {
+    "volume": "第一卷 · 停播以前",
+    "chapter": "一 · 空录音",
+    "text": "录音笔的红灯灭了。许榆从两个纸杯里挑出有裂纹的那只，自己端着。玻璃外，值班老师把写着「停播」的通知往右挪了一点，刚好盖住你们的合照。\n\n“你还欠我一句结束语。”她把话筒转向你，“这次机器关着，你可以说慢点。”"
+  },
+  "facts": [
+    {
+      "key": "character:player",
+      "value": "默认人物为校园电台的值日导播，整理旧录音 +2。你曾临场救过一次播出；当时漏掉了哪句最想说的话，由玩家决定。",
+      "audience": ["player"],
+      "tags": ["人物卡", "熟练度"]
+    },
+    {
+      "key": "scene",
+      "value": "放学后的广播室；录音笔关着，许榆等主角自由回答。",
+      "audience": [
+        "*"
+      ],
+      "tags": [],
+      "pinned": true
+    },
+    {
+      "key": "promise",
+      "value": "导播答应许榆，最后一期给她留一句结束语。",
+      "audience": [
+        "player",
+        "xu"
+      ],
+      "tags": [
+        "结束语"
+      ],
+      "pinned": false
+    },
+    {
+      "key": "player-belief",
+      "value": "你见过她递交外校信封，尚不知内容。",
+      "audience": [
+        "player"
+      ],
+      "tags": [],
+      "pinned": false
+    },
+    {
+      "key": "xu-belief",
+      "value": "许榆误以为导播怕公开说话，特意关了录音；她递的是修台申请。",
+      "audience": [
+        "xu"
+      ],
+      "tags": [],
+      "pinned": false
+    },
+    {
+      "key": "xu-goal",
+      "value": "她想听一句只说给自己的话。她不替别人宣布心意。",
+      "audience": [
+        "xu"
+      ],
+      "tags": [],
+      "pinned": false
+    },
+    {
+      "key": "clock",
+      "value": "周五设备打包。若电台散伙，纸杯和写过的稿子仍在。",
+      "audience": [],
+      "tags": [],
+      "pinned": false
+    }
+  ]
+}

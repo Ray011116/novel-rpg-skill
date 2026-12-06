@@ -1,0 +1,327 @@
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "novel-rpg" / "scripts"))
+import engine
+from story import run
+
+
+def fact(key, value, audience=None, tags=()):
+    return dict(
+        key=key,
+        value=value,
+        audience=["*"] if audience is None else audience,
+        tags=list(tags),
+    )
+
+
+class Campaign(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "book"
+        self.start = self.call("init", starter="fantasy")["head"]
+        self.i = 0
+
+    def call(self, op, **data):
+        return run(self.root, dict(op=op, **data))
+
+    def write(self, op, branch="main", **data):
+        self.i += 1
+        head = self.call("resume", branch=branch, viewer="gm")["head"]
+        return self.call(op, branch=branch, expected=head, request=str(self.i), **data)
+
+    def roll(self):
+        return dict(
+            key="渡井/最后一卷/救人",
+            dc=12,
+            rank=2,
+            modifier=0,
+            stakes="成功救人，失败退回",
+        )
+
+    def test_interrupted_commit_retry_and_concurrent_writers(self):
+        req = dict(
+            expected=self.start,
+            request="rescue",
+            intent="拉弥砂过井",
+            roll=self.roll(),
+            facts=[fact("scroll", 0)],
+            effects={"success": [fact("rescue", "获救")]},
+        )
+        with patch.object(engine, "die", return_value=10) as rng:
+            committed = self.call("act", **req)
+            self.assertTrue(self.call("act", **req)["replayed"])
+            self.assertEqual(rng.call_count, 1)
+        self.assertEqual(committed["result"]["total"], 12)
+        self.assertEqual(
+            self.call("resume", viewer="gm")["pending"]["action"], committed["head"]
+        )
+        with self.assertRaisesRegex(ValueError, "Head changed"):
+            self.call("act", **dict(req, request="racing"))
+        self.write(
+            "finish",
+            action=committed["head"],
+            volume="一",
+            chapter="井底",
+            text="她握住绳。",
+        )
+        self.assertNotIn("pending", self.call("resume", viewer="gm"))
+        self.assertEqual(len(self.call("history", key="scroll")["changes"]), 2)
+
+    def test_forks_and_fresh_luck(self):
+        self.call("mark", name="渡井前")
+        with patch.object(engine, "die", side_effect=[3, 19]) as rng:
+            first = self.write("act", intent="过井", roll=self.roll())
+            self.call("fork", name="parallel", mark="渡井前")
+            other = self.write(
+                "act", branch="parallel", intent="纵身过井", roll=self.roll()
+            )
+            self.assertEqual(first["result"], other["result"])
+            self.call("fork", name="luck", mark="渡井前", retry_luck=True)
+            new = self.write("act", branch="luck", intent="过井", roll=self.roll())
+            self.assertEqual(new["result"]["raw"], 19)
+            self.assertEqual(rng.call_count, 2)
+
+    def test_rules(self):
+        self.assertEqual(
+            engine.score(dict(dc=8, rank=6, modifier=1), 1)["outcome"], "success"
+        )
+        self.assertFalse(engine.score(dict(dc=20, modifier=-2), 20)["extra"])
+        self.assertTrue(engine.score(dict(dc=20), 20)["extra"])
+        self.assertEqual(engine.score(dict(opponent={}), 10, 10)["outcome"], "tie")
+        self.assertEqual(
+            engine.score(dict(dc=16, partial=12), 14)["outcome"], "partial"
+        )
+        with self.assertRaises(ValueError):
+            engine.score(dict(dc=8, modifier=7), 9)
+
+    def test_simultaneous_retry_draws_and_charges_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        barrier = Barrier(2)
+
+        def submit():
+            barrier.wait()
+            return self.call(
+                "act",
+                expected=self.start,
+                request="one",
+                intent="救人",
+                roll=self.roll(),
+                facts=[fact("scroll", 0)],
+            )
+
+        with (
+            patch.object(engine, "die", return_value=10) as rng,
+            ThreadPoolExecutor(2) as pool,
+        ):
+            jobs = [pool.submit(submit) for _ in range(2)]
+            results = [j.result() for j in jobs]
+        self.assertEqual(results[0]["head"], results[1]["head"])
+        self.assertEqual(rng.call_count, 1)
+        self.assertEqual(len(self.call("history", key="scroll")["changes"]), 2)
+
+    def test_correct_published_scene_preserves_other_branch(self):
+        with patch.object(engine, "die", return_value=9):
+            original = self.write("act", intent="搭桥", roll=self.roll())
+        self.write(
+            "finish",
+            action=original["head"],
+            volume="井",
+            chapter="一",
+            text="纸桥折断。",
+        )
+        self.call("fork", name="original")
+        corrected = self.write(
+            "correct",
+            action=original["head"],
+            adjust={"modifier": 2},
+            reason="遗漏绳索",
+        )
+        self.write(
+            "finish",
+            action=corrected["head"],
+            volume="井",
+            chapter="一",
+            text="绳索拉紧，弥砂上岸。",
+        )
+        self.assertNotIn("纸桥折断", self.call("export")["text"])
+        self.assertIn("纸桥折断", self.call("export", branch="original")["text"])
+
+    def test_hidden_roll_and_correction(self):
+        with patch.object(engine, "die", return_value=11):
+            rolled = self.write(
+                "act",
+                intent="暗中端详票根",
+                roll=dict(self.roll(), rank=0, hidden=True),
+            )
+        self.assertNotIn("端详", self.call("export", review=True)["text"])
+        correction = self.write(
+            "correct",
+            action=rolled["head"],
+            adjust={"rank": 2},
+            reason="漏计既有专长",
+            facts=[fact("reveal:" + rolled["head"], True)],
+        )
+        self.assertEqual(correction["result"]["raw"], 11)
+        self.assertEqual(correction["result"]["outcome"], "success")
+        self.assertIn("端详", self.call("export", review=True)["text"])
+
+    def test_polish_and_external_edit_leave_sibling_intact(self):
+        p = self.call("resume")["last"]
+        self.call("fork", name="old")
+        body = "旧话，换了一种停顿。"
+        (self.root / p["file"]).write_text(body, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "changed externally"):
+            self.call("export")
+        self.call(
+            "adopt",
+            expected=self.start,
+            request="adopt",
+            slot=p["slot"],
+            observed=engine.digest(body),
+            text=body,
+        )
+        self.assertIn(body, self.call("export")["text"])
+        self.assertNotIn(body, self.call("export", branch="old")["text"])
+        self.write("polish", slot=p["slot"], text="修订第二稿。")
+        self.assertIn("修订第二稿", self.call("export")["text"])
+
+    def test_cross_volume_resume_and_migration_package(self):
+        line = "阿穗，剑穗要系两圈。"
+        self.write(
+            "note",
+            facts=[
+                fact("sword", "真剑在我手中", ["player"]),
+                fact("identity", "青衣客是铸剑人", []),
+            ],
+        )
+        self.call("mark", name="借剑前")
+        a = self.write("act", intent="借剑给师姐")
+        f = self.write(
+            "finish",
+            action=a["head"],
+            volume="第一卷",
+            chapter="拜别",
+            text=line,
+            facts=[fact("sword", "原剑借给师姐", ["player", "sister"])],
+        )
+        self.write(
+            "note",
+            facts=[
+                fact(
+                    "old-quote",
+                    dict(quote=line, slot=f["head"]),
+                    ["player", "sister"],
+                    ["师姐", "旧约"],
+                )
+            ],
+        )
+        a = self.write(
+            "act", intent="幕后调包", facts=[fact("actual", "真剑藏在窑里", [])]
+        )
+        self.write(
+            "finish",
+            action=a["head"],
+            volume="第二卷",
+            chapter="窑外",
+            text="窑上的火熄了。",
+        )
+        a = self.write(
+            "act",
+            intent="收下归还的剑",
+            facts=[
+                fact("sword", "我相信已拿回真剑", ["player"]),
+                fact("nick", "茎上没有旧缺口，疑为赝品；不知换剑者", ["sister"]),
+            ],
+        )
+        self.write(
+            "finish",
+            action=a["head"],
+            volume="第三卷",
+            chapter="还剑",
+            text="她的指尖在剑茎上停了一刻。",
+        )
+        player = json.dumps(self.call("lookup", viewer="player"), ensure_ascii=False)
+        sister = json.dumps(self.call("resume", viewer="sister"), ensure_ascii=False)
+        self.assertIn("相信已拿回", player)
+        self.assertNotIn("疑为赝品", player)
+        self.assertIn("不知换剑者", sister)
+        self.assertNotIn("窑里", sister)
+        self.assertNotIn("窑里", player)
+        self.assertEqual(self.call("read", slot=f["head"])["text"], line)
+        self.call("fork", name="early", mark="借剑前")
+        self.assertNotIn("归还", self.call("export", branch="early")["text"])
+        early = self.call("resume", branch="early", viewer="gm")
+        self.assertTrue(any(i["key"] == "identity" for i in early["facts"]))
+        self.assertFalse(any(i["key"] == "actual" for i in early["facts"]))
+        archive = Path(self.tmp.name) / "搬家.zip"
+        self.call("backup", to=str(archive))
+        dest = Path(self.tmp.name) / "another-host"
+        with ZipFile(archive) as z:
+            z.extractall(dest)
+        self.assertEqual(run(dest, {"op": "export"}), self.call("export"))
+        with closing(sqlite3.connect(dest / "story.sqlite")) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.call("archive", branch="early", expected=early["head"])
+        with self.assertRaisesRegex(ValueError, "archived"):
+            self.write("note", branch="early", facts=[])
+
+    def test_starter_visibility_and_clean_exports(self):
+        for stem in ("mystery", "romance", "fantasy"):
+            root = Path(self.tmp.name) / stem
+            run(root, dict(op="init", starter=stem))
+            public = run(root, dict(op="resume"))
+            self.assertNotIn("truth", [i["key"] for i in public["facts"]])
+            self.assertTrue(public["last"]["excerpt"])
+            self.assertNotIn("判定", run(root, dict(op="export"))["text"])
+
+    def test_role_packet_and_default_branch(self):
+        self.call("fork", name="new")
+        self.call("switch", branch="new")
+        self.write(
+            "note",
+            branch="new",
+            facts=[
+                fact("unrevealed-key", "只看见一扇门", ["misa"], ["幕后姓名"]),
+                fact("private", "未见过的委托书", ["player"]),
+            ],
+        )
+        self.assertEqual(self.call("resume")["branch"], "new")
+        visible = self.call("role", viewer="misa")
+        self.assertIn("只看见一扇门", visible["observations"])
+        encoded = json.dumps(visible, ensure_ascii=False)
+        for text in ("未见过的委托书", "unrevealed-key", "幕后姓名", "失踪的封蜡"):
+            self.assertNotIn(text, encoded)
+        self.assertNotIn(
+            "只看见一扇门",
+            self.call("role", viewer="misa", branch="main")["observations"],
+        )
+        with self.assertRaises(ValueError):
+            self.call("role", viewer="gm")
+
+    def test_future_format_preserves_original(self):
+        dest = Path(self.tmp.name) / "before-upgrade.zip"
+        self.call("backup", to=str(dest))
+        with closing(sqlite3.connect(self.root / "story.sqlite")) as db:
+            db.execute("PRAGMA user_version=2")
+        with self.assertRaisesRegex(ValueError, "Unsupported save format"):
+            self.call("resume")
+        fresh = Path(self.tmp.name) / "restored"
+        with ZipFile(dest) as backup:
+            backup.extractall(fresh)
+        self.assertEqual(run(fresh, {"op": "resume"})["head"], self.start)
+
+
+if __name__ == "__main__":
+    unittest.main()
