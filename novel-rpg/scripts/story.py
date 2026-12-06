@@ -3,9 +3,11 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
+import unicodedata
 import uuid
 import zipfile
 from contextlib import closing
@@ -144,6 +146,23 @@ def packet(root, db, head, data):
     return output
 
 
+def manuscript_length(root, db, head, req):
+    han = nonspace = passages = 0
+    for page in snapshot(db, head)[1].values():
+        if any(key in req and page[key] != req[key] for key in ("volume", "chapter")):
+            continue
+        passages += 1
+        for line in checked_page(root, db, page).splitlines():
+            if re.match(r"^ {0,3}#{1,6}(?:\s|$)", line):
+                continue
+            for char in line:
+                nonspace += not char.isspace()
+                han += char == "〇" or unicodedata.name(char, "").startswith(
+                    ("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-")
+                )
+    return {"han": han, "nonspace": nonspace, "passages": passages}
+
+
 def export(root, db, head, req):
     facts, pages, actions, _ = snapshot(db, head)
     lines = [
@@ -260,6 +279,8 @@ def run(root, req):
             }
         elif op == "index":
             result = {"pages": list(snapshot(db, head)[1].values())}
+        elif op == "length":
+            result = manuscript_length(root, db, head, req)
         elif op == "setting":
             result = {"text": (root / "设定.md").read_text(encoding="utf-8-sig")}
         elif op == "history":

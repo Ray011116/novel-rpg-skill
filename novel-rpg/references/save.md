@@ -26,5 +26,6 @@
 
 - mark + name 记住当下，也可给 at 节点。fork + name 从当前、at 或 mark 开线；用 branch 指定来源，后续用新名字操作。相同起点、条件和赌注沿用同一 roll.key。明确试手气才在 fork 时传 retry_luck:true。list 查看各线与纪念点；archive + expected 将当前指定分支归档，archived:false 取回。
 - switch + branch 设置下次新对话默认续玩的故事线。仅为查资料临时指定 branch 不会切换默认线；玩家选择沿新分支继续时用 switch。
+- `{"op":"length","volume":"第一卷"}` 核算当前分支该卷已定稿正文，也可指定 chapter 或省略筛选统计全书。han 为汉字数，nonspace 为含标点的非空白字符数，passages 为匹配的正文段落文件数。卷章名称用 index 中的原名。统计排除标题、旧修订和复盘。
 - export 默认输出干净正文，加 to 写入新文件；review:true 增加复盘，已封存的暗掷可在揭晓后回看；明确接受全部剧透时用 spoilers:true。
 - backup + to（作品目录外的新 ZIP）导出一致备份；还原到新的空目录，resume 验证。旧格式先保留原件并备份再升级，玩法变更单独取得玩家同意。v1 只识别自身格式。

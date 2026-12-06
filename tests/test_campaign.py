@@ -197,6 +197,18 @@ class Campaign(unittest.TestCase):
         self.write("polish", slot=p["slot"], text="修订第二稿。")
         self.assertIn("修订第二稿", self.call("export")["text"])
 
+    def test_length_tracks_current_prose_in_the_selected_branch_and_chapter(self):
+        page = self.call("resume")["last"]
+        before = self.call("length")
+        self.call("fork", name="early")
+        self.write("polish", slot=page["slot"], text="## 小标题\n水，𠮷。\n A 〇")
+        self.assertEqual(
+            self.call("length", volume=page["volume"], chapter=page["chapter"]),
+            {"han": 3, "nonspace": 6, "passages": 1},
+        )
+        self.assertEqual(self.call("length", branch="early"), before)
+        self.assertEqual(self.call("length", chapter="不存在")["passages"], 0)
+
     def test_cross_volume_resume_and_migration_package(self):
         line = "阿穗，剑穗要系两圈。"
         self.write(

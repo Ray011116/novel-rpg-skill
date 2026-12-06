@@ -79,6 +79,7 @@ NovelRPG 是一个中文单人跑团 Skill。你扮演角色，说出行动或�
 | 列出卷章、读原文、润色、比较并采用外部改稿 | `index`、`read`、`polish`、`compare`、`adopt` |
 | 纪念点、开分支、列出或切换分支、归档与恢复 | `mark`、`fork`、`list`、`switch`、`archive` |
 | 小说与复盘导出、完整备份 | `export`、`backup` |
+| 查看本章、本卷或全书的正文汉字数与含标点字符数 | `length`，可按卷名和章名筛选 |
 
 ## 验证范围
 
