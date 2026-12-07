@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,33 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "novel-rpg" / "scripts"
 
 
 class Entrypoints(unittest.TestCase):
+    def test_standalone_skill_and_optional_adventure_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skill = root / "installed" / "novel-rpg"
+            shutil.copytree(SCRIPTS.parent, skill)
+
+            def invoke(work, **request):
+                return subprocess.run(
+                    [sys.executable, str(skill / "scripts" / "story.py"), str(root / work)],
+                    input=json.dumps(request).encode(), capture_output=True, timeout=15,
+                )
+
+            plan = {"key": "plan.volume", "value": "备选的结局", "audience": []}
+            opening = invoke("original", op="init", title="原创", facts=[plan])
+            self.assertEqual(opening.returncode, 0, opening.stderr)
+            for viewer, matches in [("gm", 1), ("player", 0), ("npc", 0)]:
+                info = invoke("original", op="lookup", viewer=viewer, query="plan.volume")
+                self.assertEqual(json.loads(info.stdout)["matches"], matches)
+            self.assertNotEqual(invoke("demo", op="init", starter="fantasy").returncode, 0)
+            pack = SCRIPTS.parents[1] / "examples"
+            shutil.copytree(pack, skill, dirs_exist_ok=True)
+            template = json.loads((pack / "assets" / "fantasy.json").read_text(encoding="utf-8"))
+            created = invoke("demo", op="init", starter="fantasy")
+            self.assertEqual(json.loads(created.stdout)["title"], template["title"])
+            self.assertEqual(json.loads(invoke("demo", op="resume").stdout)["last"]["chapter"],
+                             template["opening"]["chapter"])
+
     def test_utf8_cli_and_recovery_after_invalid_opening(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "自带设定"

@@ -7,7 +7,7 @@ from pathlib import Path
 WORK = Path(sys.argv[1]).resolve()
 PACK = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK / "scripts"))
-from story import run
+from story import optional_resource, run
 
 TOOLS = [
     {
@@ -51,9 +51,12 @@ def process(method, params):
                 choices = ["SKILL.md"] + [
                     "references/" + p.name for p in (PACK / "references").glob("*.md")
                 ]
-                if rel not in choices:
+                if rel == "references/adventures.md" and optional_resource(rel).is_file():
+                    content = optional_resource(rel).read_text(encoding="utf-8")
+                elif rel in choices:
+                    content = (PACK / rel).read_text(encoding="utf-8")
+                else:
                     raise ValueError("Select SKILL.md or a linked reference")
-                content = (PACK / rel).read_text(encoding="utf-8")
             elif params["name"] == "story":
                 req = args["request"]
                 if "to" in req:

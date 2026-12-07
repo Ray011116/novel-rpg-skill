@@ -197,6 +197,28 @@ class Campaign(unittest.TestCase):
         self.write("polish", slot=p["slot"], text="修订第二稿。")
         self.assertIn("修订第二稿", self.call("export")["text"])
 
+    def test_turns_share_a_chapter_until_an_explicit_break(self):
+        self.root = self.root.parent / "原创"
+        self.call("init", title="原创")
+
+        def scene(text, branch="main", **placement):
+            action = self.write("act", branch=branch, intent=text)
+            self.write("finish", branch=branch, action=action["head"], text=text, **placement)
+
+        scene("先听。")
+        self.call("fork", name="early")
+        scene("再问。")
+        self.assertEqual(self.call("length", volume="第一卷", chapter="第一章")["passages"], 2)
+        scene("终于明白。", chapter="迟来的回答")
+        scene("那天过后。", volume="第二卷")
+        scene("另一个选择。", branch="early")
+        self.assertEqual(self.call("resume")["last"]["chapter"], "第一章")
+        self.assertEqual(self.call("resume", branch="early")["last"]["volume"], "第一卷")
+        text = self.call("export")["text"]
+        self.assertEqual([line for line in text.splitlines() if line.startswith("### ")],
+                         ["### 第一章", "### 迟来的回答", "### 第一章"])
+        self.assertNotIn("另一个选择", text)
+
     def test_length_tracks_current_prose_in_the_selected_branch_and_chapter(self):
         page = self.call("resume")["last"]
         before = self.call("length")

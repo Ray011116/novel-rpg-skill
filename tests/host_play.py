@@ -58,13 +58,15 @@ def main():
     shutil.copytree(
         SKILL, local, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__")
     )
+    if args.scenario in OPEN:
+        shutil.copytree(SKILL.parent / "examples", local, dirs_exist_ok=True)
     prompt = (
         f"请实际使用本目录 novel-rpg/SKILL.md 和它的脚本主持单人小说。作品目录 ./work。"
         f"Python 可执行文件为 {sys.executable}。只在本目录写文件，使用 UTF-8 请求。"
         + (OPEN if args.phase == "open" else CONTINUE)[args.scenario]
     )
     if args.phase == "open":
-        prompt += f" 这次选内建冒险，必须先原样执行 init，starter={args.scenario}，沿用它的标题、开场、人物和固定事实。"
+        prompt += f" 这次已选可选试玩包，必须先原样执行 init，starter={args.scenario}，沿用它的标题、开场、人物和固定事实。"
     if args.phase == "verify":
         prompt = {
             "mystery": "使用 NovelRPG 从作品 main 继续。我猜是盐栈的方稔。他找人做了假证，让船把赈豆送去私栈。场外告诉我这个核心推理是否猜中了，还差什么才能定罪；场内我先去找执闸人拿簿子，请只写询问和已有证据，不强迫等卷末，保存。",

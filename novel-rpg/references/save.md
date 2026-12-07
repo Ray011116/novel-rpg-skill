@@ -4,13 +4,13 @@
 
 ## 从开始到成章
 
-1. `{"op":"init","starter":"fantasy"}`；自建用 custom，可带 title、setting、opening、facts；opening 为 volume、chapter、text 三个字符串。存在的作品用 resume。默认 branch 为 main。
+1. `{"op":"init","title":"新作"}` 默认自建，可带 setting、opening、facts；opening 为 volume、chapter、text 三个字符串。玩家指定现成故事时才传安装包的 starter ID。存在的作品用 resume。默认 branch 为 main。
 2. `{"op":"resume","viewer":"gm"}` 返回 head、短现场和 pending。面向角色时用角色 ID。始终按该角色知识回答；GM 可访问幕后资料。读取设定.md 获取创作约定。将角色能感知的现场记为它可见的事实。
 3. 正式写操作带唯一 request（重试用原请求）和刚读到的 expected（head）。先提交行动；凡主动新行动都重新读取 head。示例：
 ```json
 {"op":"act","request":"bridge-01","expected":"替换为当前head","intent":"用卷轴救人","roll":{"key":"潮井/横渡/用卷救人/水位一格","stakes":"成功拉住伙伴，失败被迫退回；卷轴均消耗","dc":12,"rank":2,"modifier":0},"facts":[{"key":"scroll","value":"0","audience":["*"]}],"effects":{"success":[{"key":"rescue","value":"伙伴已上岸","audience":["*"]}],"failure":[{"key":"rescue","value":"小队退回平台","audience":["*"]}]}}
 ```
-4. act 返回新 head 与结果；如果返回 replayed 或会话中断就 resume。默认 pending；此时必须先写该结果的正文。例如 `{"op":"finish","request":"write-01","expected":"最新head","action":"pending.action 的值","volume":"第一卷","chapter":"一 · 雨井","text":"在这里写小说正文。","facts":[{"key":"scene","value":"井口，伙伴等你开口。","audience":["*"],"pinned":true}]}`。无骰行动略去 roll；仅登记已完成的幕后行动可传 pending:false。不要在正文里复述技术命令。
+4. act 返回新 head 与结果；如果返回 replayed 或会话中断就 resume。默认 pending；此时必须先写该结果的正文。例如 `{"op":"finish","request":"write-01","expected":"最新head","action":"pending.action 的值","text":"在这里接着写小说正文。"}`。通常省略 volume、chapter，自动续在当前分支同一章；首段默认第一卷、第一章。换章时传新 chapter，换卷时传新 volume 并可命名首章。连续同名卷章在导出时只显示一个章题；正文里直接写场景。无骰行动略去 roll；仅登记已完成的幕后行动可传 pending:false。
 5. 一项事实有稳定 key、value、audience，可加 tags、pinned。受伤、痊愈、转手等用同 key 更新。value:null 表示终止。每项认知分别建键。可见范围 [] 仅主持，["player"] 仅主角，["misa","player"] 两人，["*"] 在场所有角色均已知才用。已生效的物品、关系、承诺、在场者、时间、展现的证据以及引文来源由主持记入。使用不同 fact key 记录真相、误认与公开资料。
 6. `note` 提交 facts；可用来改正记录或标记原话，保留历史。only GM 资料用 []。隐藏判定用 roll.hidden:true；揭晓后记 reveal:行动节点号 为 true。correct 需 action、adjust、reason，可带纠错后的 facts，保留原骰；涉及多章先由玩家裁定。规则版本保存在每次行动中。
 

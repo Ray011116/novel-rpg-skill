@@ -318,7 +318,11 @@ def change(root, db, branch, req):
         slot = actions[pending].get("replace_slot")
         if slot:
             checked_page(root, db, pages[slot])
-        event["page"] = make_page(root, db, node, req, slot)
+        previous = pages[slot] if slot else next(reversed(pages.values()), {})
+        volume = req.get("volume", previous.get("volume", "第一卷"))
+        chapter = previous.get("chapter", "第一章") if volume == previous.get("volume") else "第一章"
+        page = dict(req, volume=volume, chapter=req.get("chapter", chapter))
+        event["page"] = make_page(root, db, node, page, slot)
     elif kind in ("polish", "adopt"):
         oldpage = pages[req["slot"]]
         require(not event["facts"], "Edit facts through a separate correction")

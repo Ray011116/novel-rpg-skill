@@ -32,9 +32,14 @@ from engine import (
     validate_facts,
 )
 
-ASSETS = Path(__file__).resolve().parents[1] / "assets"
-STARTERS = ("mystery", "romance", "fantasy")
+PACK = Path(__file__).resolve().parents[1]
 MUTATIONS = ("act", "note", "finish", "polish", "adopt", "correct")
+
+
+def optional_resource(relative):
+    """Look in the installation or the checkout's optional example pack."""
+    local = PACK / relative
+    return local if local.is_file() else PACK.parent / "examples" / relative
 
 
 def build_opening(root, data):
@@ -49,12 +54,12 @@ def build_opening(root, data):
         db.execute("BEGIN IMMEDIATE")
         db.execute(f"PRAGMA user_version={FORMAT}")
         seed = data.get("starter", "custom")
-        require(seed in (*STARTERS, "custom"), "Unknown starter")
-        template = (
-            json.loads((ASSETS / (seed + ".json")).read_text(encoding="utf-8"))
-            if seed != "custom"
-            else {}
-        )
+        template = {}
+        if seed != "custom":
+            require(isinstance(seed, str) and re.fullmatch(r"[a-z0-9_-]+", seed), "Invalid starter ID")
+            path = optional_resource(Path("assets") / (seed + ".json"))
+            require(path.is_file(), "Starter not installed: install the selected pack or use custom")
+            template = json.loads(path.read_text(encoding="utf-8"))
         node = uuid.uuid4().hex
         facts = validate_facts(template.get("facts", []) + data.get("facts", []))
         event = {"kind": "opening", "facts": facts}
