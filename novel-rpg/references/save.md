@@ -14,6 +14,25 @@
 5. 一项事实有稳定 key、value、audience，可加 tags、pinned。受伤、痊愈、转手等用同 key 更新。value:null 表示终止。每项认知分别建键。可见范围 [] 仅主持，["player"] 仅主角，["misa","player"] 两人，["*"] 在场所有角色均已知才用。已生效的物品、关系、承诺、在场者、时间、展现的证据以及引文来源由主持记入。使用不同 fact key 记录真相、误认与公开资料。
 6. `note` 提交 facts；可用来改正记录或标记原话，保留历史。only GM 资料用 []。隐藏判定用 roll.hidden:true；揭晓后记 reveal:行动节点号 为 true。correct 需 action、adjust、reason，可带纠错后的 facts，保留原骰；涉及多章先由玩家裁定。规则版本保存在每次行动中。
 
+## 角色卡
+
+在 init.facts 中保存卡的目录 `sheet.<角色ID>` 和对应初值。目录决定完整卡的分组和显示顺序，可以直接引用作品现有的物品或角色事实。字段可用本作自己的键，后续结算更新同一键，无须复制数值。以下为 facts 片段：
+
+```json
+[
+  {"key":"sheet.player","audience":["player"],"value":[
+    {"group":"状态","label":"体力","key":"sheet.player.stamina"},
+    {"group":"持有物","label":"备用灯芯","key":"item.player.wick"}
+  ]},
+  {"key":"sheet.player.stamina","value":{"current":4,"max":8,"恢复":"充分休息"},"audience":["player"]},
+  {"key":"item.player.wick","value":2,"audience":["player"]}
+]
+```
+
+用 `{"op":"sheet"}` 查看主角，或 `{"op":"sheet","character":"misa","branch":"main"}` 查看该分支上玩家所知的弥砂。查询直接取对应分支的完整卡，返回每项的组名、标签、当前值及来源节点。目录只写已向玩家揭示的字段名称；实际值仍独立设置 audience。新字段在揭示时与目录同次提交。存量为 0 时保留零值；伤势痊愈等已结束的项目可用 null 移除。换手时同步更新持有者和双方卡的归属，保持一份权威数量。变动沿用 act 的 facts/effects 与原 request；若重试回执是 replayed，直接用已提交的结果。
+
+旧作品没有目录时，sheet 返回 configured:false 和已知的旧式 character:<角色ID> 人物小传（若有）。主持在当前分支用玩家视角的 lookup 查齐已记载的物品、状态、手艺等，再合成展示。单纯查卡保持只读。下次正式保存时可以把有依据的旧键编入目录；补足缺失的初值或改动玩法，应先让玩家选定。续玩先恢复 pending 和原菜单，从当前已提交的卡继续结算。
+
 ## 查询与长篇
 
 - resume / lookup 接受 viewer、query、limit。query 搜索人物、别名、物品、章节索引等；将别名、出处和场景词写进 tags。history + key 可回查各次获知或更正的时间与来源。玩家视角与各个角色严格分别查询。抽取角色资料的操作只由主持运行。

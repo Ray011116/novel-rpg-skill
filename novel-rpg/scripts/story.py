@@ -163,6 +163,32 @@ def packet(root, db, head, data):
     return output
 
 
+def character_sheet(db, head, character):
+    """Read the selected character's sheet as known to the player at this head."""
+    facts = snapshot(db, head)[0]
+    public = {key: fact for key, fact in facts.items()
+              if allowed(fact, "player") and fact["value"] is not None}
+    index = public.get("sheet." + character)
+    rows = []
+    if index is not None:
+        rows = index["value"]
+        require(isinstance(rows, list), "Card index must list its fields")
+    elif "character:" + character in public:
+        rows = [{"group": "人物", "label": "人物小传", "key": "character:" + character}]
+
+    fields = []
+    for row in rows:
+        require(isinstance(row, dict), "Invalid card field")
+        key = identifier(row.get("key"), "card field key")
+        if key in public:
+            fields.append({
+                "group": identifier(row.get("group"), "card field group"),
+                "label": identifier(row.get("label"), "card field label"),
+                "key": key, "value": public[key]["value"], "source": public[key]["source"],
+            })
+    return {"character": character, "head": head, "configured": index is not None, "fields": fields}
+
+
 def reading_pages(pages):
     """An edited volume supersedes its legacy passages in the reading copy."""
     editions = {p["volume"] for p in pages.values() if p.get("source_type") == "edition"}
@@ -309,6 +335,8 @@ def run(root, req):
         head = info["head"]
         if op in MUTATIONS:
             result = change(root, db, branch, req)
+        elif op == "sheet":
+            result = character_sheet(db, head, identifier(req.get("character", "player"), "character"))
         elif op == "role":
             actor = identifier(req["viewer"], "role")
             require(actor not in ("gm", "*", "player"), "Choose a named NPC")

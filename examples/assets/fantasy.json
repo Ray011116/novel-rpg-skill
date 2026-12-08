@@ -8,6 +8,15 @@
   },
   "facts": [
     {
+      "key": "sheet.player",
+      "audience": ["player"],
+      "value": [
+        {"group": "身份与手艺", "label": "护送工", "key": "character:player"},
+        {"group": "同行物资", "label": "小队收雾卷", "key": "scroll"},
+        {"group": "作品设定", "label": "收雾卷的用法", "key": "rule"}
+      ]
+    },
+    {
       "key": "character:player",
       "value": "默认人物为潮井街新入行的护送工。辨识潮沟水路 +2，使用收雾卷搭临时支撑 +2。修鞋费对你有什么意义，由玩家补写。转生可选。",
       "audience": ["player"],

@@ -8,6 +8,14 @@
   },
   "facts": [
     {
+      "key": "sheet.player",
+      "audience": ["player"],
+      "value": [
+        {"group": "身份与手艺", "label": "驿卒", "key": "character:player"},
+        {"group": "持有物与线索", "label": "湿渡券上的痕迹", "key": "ticket"}
+      ]
+    },
+    {
       "key": "character:player",
       "value": "槐津驿卒，辨识水运牒式 +4，调阅地方簿册 +2。留在驿站六年的原因，由玩家选择。",
       "audience": ["player"],

@@ -382,6 +382,44 @@ class Campaign(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "archived"):
             self.write("note", branch="early", facts=[])
 
+    def test_sheet_tracks_visible_state_without_answering_or_advancing(self):
+        self.root = self.root.parent / "灯港"
+        rows = [
+            {"group": "状态", "label": "体力", "key": "stamina"},
+            {"group": "背包", "label": "灯芯", "key": "wicks"},
+            {"group": "作品设定", "label": "潮印", "key": "mark"},
+        ]
+        opening = self.call("init", choices=["修灯", "回家"], facts=[
+            fact("sheet.player", rows, ["player"]), fact("stamina", {"current": 4, "max": 8}),
+            fact("wicks", 1), fact("mark", "一重", ["gm"]),
+        ])
+        original = self.call("sheet")
+        self.assertEqual(original["head"], opening["head"])
+        self.assertEqual([f["label"] for f in original["fields"]], ["体力", "灯芯"])
+        self.assertEqual(self.call("resume")["choices"], ["修灯", "回家", "都不满意，自行输入"])
+        self.call("fork", name="before")
+        request = dict(expected=opening["head"], request="fix", intent="修灯",
+                       facts=[fact("stamina", {"current": 3, "max": 8}), fact("wicks", 0)])
+        action = self.call("act", **request)
+        self.assertTrue(self.call("act", **request)["replayed"])
+        card = self.call("sheet")
+        self.assertEqual([f["value"] for f in card["fields"]], [{"current": 3, "max": 8}, 0])
+        self.assertEqual(card["fields"][1]["source"], action["head"])
+        self.assertEqual(self.call("resume", viewer="gm")["pending"]["action"], action["head"])
+        self.assertEqual(self.call("sheet", branch="before"), original)
+        self.assertEqual(self.call("sheet", character="旅客")["fields"], [])
+
+    def test_legacy_sheet_and_existing_item_keys(self):
+        self.assertEqual(self.call("sheet")["fields"][1]["value"], "1")
+        self.write("act", intent="用卷轴", facts=[fact("scroll", 0)])
+        self.assertEqual(self.call("sheet")["fields"][1]["value"], 0)
+        self.root = self.root.parent / "旧档"
+        opening = self.call("init", facts=[fact("character:player", "会修灯"), fact("secret", 2, [])])
+        legacy = self.call("sheet")
+        self.assertFalse(legacy["configured"])
+        self.assertEqual([f["value"] for f in legacy["fields"]], ["会修灯"])
+        self.assertEqual(self.call("resume")["head"], opening["head"])
+
     def test_starter_visibility_and_clean_exports(self):
         for stem in ("mystery", "romance", "fantasy"):
             root = Path(self.tmp.name) / stem

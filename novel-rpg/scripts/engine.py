@@ -306,7 +306,7 @@ def change(root, db, branch, req):
         require(kind in ("record", "note"), "Choices belong to a scene or setup")
         event["facts"] = validate_facts(event["facts"] + [menu_fact(req["choices"])])
     elif (kind in ("correct", "record", "finish") or (kind == "act" and req.get("pending", True))) and facts.get("ui.choice", {}).get("value"):
-        event["facts"].append({"key": "ui.choice", "value": None, "audience": ["player"]})
+        event["facts"] = validate_facts(event["facts"] + [{"key": "ui.choice", "value": None, "audience": ["player"]}])
     if kind == "act":
         require(not pending, "Finish pending action first: " + str(pending))
         event.update(

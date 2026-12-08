@@ -8,6 +8,14 @@
   },
   "facts": [
     {
+      "key": "sheet.player",
+      "audience": ["player"],
+      "value": [
+        {"group": "身份与手艺", "label": "值日导播", "key": "character:player"},
+        {"group": "关系与约定", "label": "最后一期的承诺", "key": "promise"}
+      ]
+    },
+    {
       "key": "character:player",
       "value": "默认人物为校园电台的值日导播，整理旧录音 +2。你曾临场救过一次播出；当时漏掉了哪句最想说的话，由玩家决定。",
       "audience": ["player"],
