@@ -49,6 +49,13 @@ class Campaign(unittest.TestCase):
             self.assertNotIn("quote", next(i for i in items if i["key"] == "legacy"))
         self.assertFalse(self.call("recall", branch="before", people=["阿遥"])["items"])
         self.assertEqual(self.call("resume")["head"], before)
+        # Someone who learns about the settlement later never inherits the private words.
+        self.write("note", facts=[dict(key="promise.key", value="钥匙已还",
+                   audience=["player", "阿遥", "路人"], recall=dict(places=["车站"], promise="fulfilled"))])
+        for viewer in ("阿遥", "路人"):
+            result = self.call("recall", viewer=viewer, places=["车站"])["items"]
+            promise = next(i for i in result if i["key"] == "promise.key")
+            self.assertEqual(promise.get("quote"), line if viewer == "阿遥" else None)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

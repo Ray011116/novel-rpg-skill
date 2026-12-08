@@ -346,6 +346,7 @@ def change(root, db, branch, req):
             )
             for additions in effects.values():
                 validate_facts(event["facts"] + additions)
+                bind_memories(additions)
             score(spec, 1, 1 if "opponent" in spec else None)
             result = resolve_roll(db, parent, spec, state["fresh_at"] == parent)
             event.update(roll=spec, result=result)

@@ -140,6 +140,7 @@ def packet(root, db, head, data):
     def matches(fact):
         return (
             allowed(fact, viewer)
+            and not personal_note(fact)
             and fact["value"] is not None
             and (not query or query in dump(fact).casefold())
         )
@@ -166,13 +167,31 @@ def packet(root, db, head, data):
 
 
 def personal_note(fact):
-    return (fact["key"].split(".", 1)[0].split(":", 1)[0] in
-            {"favorite", "bookmark", "memo", "guess", "speculation", "private_note"}
-            or fact.get("kind") in ("favorite", "bookmark", "memo", "guess", "speculation"))
+    namespaces = {"favorite", "bookmark", "memo", "guess", "speculation", "private_note"}
+    return (any(part in namespaces for part in re.split(r"[.:]", fact["key"]))
+            or fact.get("kind") in tuple(namespaces))
 
 
 def version_body(db, page):
     return db.execute("SELECT body FROM manuscript WHERE hash=?", (page["hash"],)).fetchone()[0]
+
+
+def promise_origin(db, revision, key, viewer):
+    # Follow this same key only up to its settlement. A retraction, a change
+    # of audience or a fresh unquoted promise ends the previous quotation.
+    origin = None
+    for node, event in trail(db, revision):
+        if node == revision:
+            break
+        for fact in event.get("facts", []):
+            if fact["key"] != key:
+                continue
+            meta = fact.get("recall", {})
+            origin = None
+            if (allowed(fact, viewer) and not personal_note(fact) and fact["value"] is not None
+                    and meta.get("promise") == "open" and meta.get("quote") and event.get("page")):
+                origin = (node, event["page"], meta["quote"])
+    return origin
 
 
 def recall(db, head, viewer, query="", people=(), places=(), limit=8, facts=None):
@@ -181,6 +200,7 @@ def recall(db, head, viewer, query="", people=(), places=(), limit=8, facts=None
         facts = snapshot(db, head)[0]
     require(isinstance(query, str) and all(isinstance(group, (list, tuple)) and
             all(isinstance(s, str) for s in group) for group in (people, places)), "Invalid recall query")
+    query = query.casefold()
     subjects = {s.casefold() for s in (*people, *places) if s}
     ranked = []
     for order, f in enumerate(facts.values()):
@@ -193,8 +213,8 @@ def recall(db, head, viewer, query="", people=(), places=(), limit=8, facts=None
                   *f.get("tags", []), *f["audience"]) if s not in ("*", "gm", "player") and s}
         summary = f["value"].casefold()
         matches = sum(s in labels or s in summary for s in subjects)
-        mentions = sum(s in query.casefold() for s in labels)
-        if not (matches or mentions or (query and query.casefold() in summary)
+        mentions = sum(s in query for s in labels)
+        if not (matches or mentions or (query and query in summary)
                 or (not subjects and not query and meta.get("promise") == "open")):
             continue
         ranked.append(((matches + mentions, meta.get("promise") == "open", bool(meta), order), f))
@@ -204,9 +224,16 @@ def recall(db, head, viewer, query="", people=(), places=(), limit=8, facts=None
         event = json.loads(db.execute("SELECT data FROM nodes WHERE id=?", (rev,)).fetchone()[0])
         page = event.get("page")
         item = {"key": fact["key"], "revision": rev, "summary": fact["value"][:1000]}
+        quote = fact.get("recall", {}).get("quote")
+        if fact.get("recall", {}).get("promise"):
+            item["promise"] = fact["recall"]["promise"]
+        if item.get("promise") == "fulfilled" and not quote:
+            origin = promise_origin(db, rev, fact["key"], viewer)
+            if origin:
+                item["revision"], page, quote = origin
+                item["statusRevision"] = rev
         if page and page.get("source_type") != "edition":
             item.update(slot=page["slot"], volume=page["volume"], chapter=page["chapter"])
-            quote = fact.get("recall", {}).get("quote")
             if quote and quote in version_body(db, page):
                 item["quote"] = quote
         items.append(item)
@@ -217,7 +244,7 @@ def character_sheet(db, head, character):
     """Read the selected character's sheet as known to the player at this head."""
     facts = snapshot(db, head)[0]
     public = {key: fact for key, fact in facts.items()
-              if allowed(fact, "player") and fact["value"] is not None}
+              if allowed(fact, "player") and not personal_note(fact) and fact["value"] is not None}
     index = public.get("sheet." + character)
     rows = []
     if index is not None:
