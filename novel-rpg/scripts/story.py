@@ -26,6 +26,7 @@ from engine import (
     dump,
     identifier,
     make_page,
+    menu_fact,
     require,
     snapshot,
     trail,
@@ -33,7 +34,7 @@ from engine import (
 )
 
 PACK = Path(__file__).resolve().parents[1]
-MUTATIONS = ("act", "note", "finish", "polish", "adopt", "correct")
+MUTATIONS = ("act", "note", "finish", "record", "publish", "polish", "adopt", "correct")
 
 
 def optional_resource(relative):
@@ -61,12 +62,18 @@ def build_opening(root, data):
             require(path.is_file(), "Starter not installed: install the selected pack or use custom")
             template = json.loads(path.read_text(encoding="utf-8"))
         node = uuid.uuid4().hex
-        facts = validate_facts(template.get("facts", []) + data.get("facts", []))
+        facts = template.get("facts", []) + data.get("facts", [])
+        if "choices" in data:
+            facts.append(menu_fact(data["choices"]))
+        facts = validate_facts(facts)
         event = {"kind": "opening", "facts": facts}
         (root / "正文").mkdir(exist_ok=True)
         opening = data.get("opening", template.get("opening"))
         if opening:
-            event["page"] = make_page(root, db, node, opening)
+            page = {key: opening[key] for key in ("volume", "chapter", "text")}
+            if data.get("session") is True:
+                page["source_type"] = "session"
+            event["page"] = make_page(root, db, node, page)
         setting = data.get("setting", template.get("setting", "# 创作约定\n"))
         require(isinstance(setting, str), "setting must be text")
         if not (root / "设定.md").exists():
@@ -112,9 +119,11 @@ def init(root, data):
         with tempfile.TemporaryDirectory(dir=root, prefix=".novelrpg-build-") as tmp:
             stage = Path(tmp)
             result = build_opening(stage, data)
-            (root / "正文").mkdir(exist_ok=True)
-            for page in (stage / "正文").iterdir():
-                publish_new(page, root / "正文" / page.name)
+            for folder in ("正文", "实录"):
+                if (stage / folder).is_dir():
+                    (root / folder).mkdir(exist_ok=True)
+                    for page in (stage / folder).iterdir():
+                        publish_new(page, root / folder / page.name)
             if not (root / "设定.md").exists():
                 publish_new(stage / "设定.md", root / "设定.md")
             publish_new(stage / "story.sqlite", path)
@@ -145,15 +154,55 @@ def packet(root, db, head, data):
     output.update(head=head)
     if pending and viewer == "gm":
         output["pending"] = {"action": pending, **actions[pending]}
-    if pages and not query:
-        last = next(reversed(pages.values()))
+    menu = facts.get("ui.choice", {}).get("value")
+    if menu and not query and not pending:
+        output["choices"] = menu
+    last = next((p for p in reversed(pages.values()) if p.get("source_type") != "edition"), None)
+    if last and not query:
         output["last"] = {**last, "excerpt": checked_page(root, db, last)[-1200:]}
     return output
 
 
+def reading_pages(pages):
+    """An edited volume supersedes its legacy passages in the reading copy."""
+    editions = {p["volume"] for p in pages.values() if p.get("source_type") == "edition"}
+    if not editions:
+        return [p for p in pages.values() if p.get("source_type") != "session"]
+    by_volume = {}
+    for page in pages.values():
+        volume = page["volume"]
+        group = by_volume.setdefault(volume, [])
+        if page.get("source_type") == "edition" or (volume not in editions and page.get("source_type") != "session"):
+            group.append(page)
+    return [page for group in by_volume.values() for page in group]
+
+
+def material(root, db, head, req):
+    volume = identifier(req["volume"], "volume")
+    _, pages, actions, _ = snapshot(db, head)
+    scenes = [p for p in pages.values() if p["volume"] == volume and p.get("source_type") != "edition"]
+    offset = max(0, int(req.get("offset", 0)))
+    limit = max(1, min(50, int(req.get("limit", 8))))
+    entries = []
+    for page in scenes[offset:offset + limit]:
+        entry = {"slot": page["slot"], "revision": page["source"], "chapter": page["chapter"], "scene": checked_page(root, db, page)}
+        action = actions.get(page.get("action"), {})
+        if action and not action.get("private") and not action.get("roll", {}).get("hidden"):
+            entry["intent"] = action["intent"]
+            entry["changes"] = [
+                {"key": fact["key"], "value": fact["value"]}
+                for fact in action["facts"]
+                if fact["key"] != "ui.choice" and allowed(fact, "player")
+            ]
+            if "result" in action:
+                entry["outcome"] = action["result"]["outcome"]
+        entries.append(entry)
+    return {"head": head, "volume": volume, "total": len(scenes), "scenes": entries}
+
+
 def manuscript_length(root, db, head, req):
     han = nonspace = passages = 0
-    for page in snapshot(db, head)[1].values():
+    for page in reading_pages(snapshot(db, head)[1]):
         if any(key in req and page[key] != req[key] for key in ("volume", "chapter")):
             continue
         passages += 1
@@ -169,12 +218,19 @@ def manuscript_length(root, db, head, req):
 
 
 def export(root, db, head, req):
+    require(not (req.get("review") and "volume" in req), "Volume filter applies to reading copies")
     facts, pages, actions, _ = snapshot(db, head)
     lines = [
         "# " + db.execute("SELECT value FROM meta WHERE name='title'").fetchone()[0]
     ]
     previous = (None, None)
-    for page in pages.values():
+    reading = reading_pages(pages)
+    if "volume" in req:
+        reading = [page for page in reading if page["volume"] == req["volume"]]
+        require(reading, "No manuscript for this volume; compile its material first")
+    if not reading and pages and not req.get("review"):
+        raise ValueError("Only session records exist; compile a volume first")
+    for page in reading:
         if page["volume"] != previous[0]:
             lines.append("## " + page["volume"])
         if (page["volume"], page["chapter"]) != previous:
@@ -266,6 +322,13 @@ def run(root, req):
             require(not info["archived"], "Branch archived")
             db.execute("INSERT OR REPLACE INTO meta VALUES('active',?)", (branch,))
             result = {"branch": branch, "head": head}
+        elif op == "read" and "revision" in req:
+            revision = identifier(req["revision"], "revision")
+            event = next((e for n, e in trail(db, head) if n == revision), {})
+            page = event.get("page")
+            require(page and page["slot"] == req["slot"], "Unknown page revision on this branch")
+            body = db.execute("SELECT body FROM manuscript WHERE hash=?", (page["hash"],)).fetchone()[0]
+            result = {**page, "source": revision, "text": body}
         elif op == "read":
             pages = snapshot(db, head)[1]
             page = pages[req["slot"]]
@@ -282,8 +345,14 @@ def run(root, req):
                 "external": manuscript,
                 "observed": digest(manuscript),
             }
+        elif op == "material":
+            result = material(root, db, head, req)
         elif op == "index":
-            result = {"pages": list(snapshot(db, head)[1].values())}
+            pages = snapshot(db, head)[1]
+            result = {
+                "volumes": list(dict.fromkeys(p["volume"] for p in pages.values())),
+                "pages": reading_pages(pages),
+            }
         elif op == "length":
             result = manuscript_length(root, db, head, req)
         elif op == "setting":

@@ -77,6 +77,77 @@ class Campaign(unittest.TestCase):
         self.assertNotIn("pending", self.call("resume", viewer="gm"))
         self.assertEqual(len(self.call("history", key="scroll")["changes"]), 2)
 
+    def test_session_menu_material_and_edition(self):
+        self.root = self.root.parent / "实录作品"
+        menu = ["接班", "等同事留下签名"]
+        start = self.call("init", title="交班", session=True, choices=menu,
+                          opening=dict(volume="第一卷", chapter="夜班", text="仪表亮了。"))
+        self.assertEqual(self.call("resume")["choices"], menu + ["都不满意，自行输入"])
+        self.assertEqual(self.call("index"), {"pages": [], "volumes": ["第一卷"]})
+        self.assertTrue((self.root / "实录").is_dir())
+        self.assertEqual(self.call("length")["passages"], 0)
+        with self.assertRaisesRegex(ValueError, "compile"):
+            self.call("export", volume="第一卷")
+        self.call("fork", at=start["head"], name="early")
+        action = self.write("act", intent="等同事。原话：我等你签字。",
+                            facts=[fact("班次", "夜班"), fact("幕后动机", "尚未揭晓", [])])
+        self.assertNotIn("choices", self.call("resume"))
+        req = dict(expected=action["head"], request="shift-scene", action=action["head"],
+                   text="我等你签字。她把工牌放在了桌上。", choices=["收卷", "继续"])
+        self.call("record", **req)
+        self.assertTrue(self.call("record", **req)["replayed"])
+        self.assertNotIn("pending", self.call("resume", viewer="gm"))
+        self.assertEqual(self.call("resume")["choices"][-1], "都不满意，自行输入")
+        self.assertEqual(self.call("material", volume="第一卷", branch="early")["total"], 1)
+        packet = self.call("material", volume="第一卷", offset=1, limit=1)
+        self.assertEqual(packet["scenes"][0]["intent"], "等同事。原话：我等你签字。")
+        self.assertEqual(packet["scenes"][0]["changes"], [{"key": "班次", "value": "夜班"}])
+        self.assertNotIn("收卷", str(packet["scenes"]))
+        self.write("publish", volume="第一卷", chapter="交班", text="工牌落在桌上。“我等你签字。”")
+        self.assertEqual(self.call("material", volume="第一卷")["total"], 2)
+        exported = self.call("export", volume="第一卷")["text"]
+        self.assertIn("工牌落在桌上", exported)
+        self.assertNotIn("仪表亮了", exported)
+        self.assertNotIn("都不满意", exported)
+        self.assertEqual(self.call("resume")["last"]["excerpt"], req["text"])
+        self.assertEqual(self.call("length", volume="第一卷")["passages"], 1)
+
+    def test_editing_legacy_volume_preserves_sources_and_branch(self):
+        original = self.call("index")["pages"][0]
+        volume = original["volume"]
+        self.call("fork", name="old")
+        self.write("publish", volume=volume, chapter="新章", text="一次新的编排。")
+        slot = self.call("index")["pages"][0]["slot"]
+        self.write("polish", slot=slot, text="成稿。")
+        self.assertEqual(self.call("material", volume=volume)["scenes"][0]["slot"], original["slot"])
+        self.assertEqual(self.call("index", branch="old")["pages"][0], original)
+        self.assertNotIn(original["chapter"], self.call("export")["text"])
+        self.assertIn("成稿。", self.call("export")["text"])
+
+    def test_chapter_sources_survive_source_edits_and_respect_branches(self):
+        volume = self.call("index")["volumes"][0]
+        scene = self.call("material", volume=volume)["scenes"][0]
+        ref = {key: scene[key] for key in ("slot", "revision")}
+        self.call("fork", name="earlier")
+        chapter = dict(volume=volume, chapter="交还", text="她交回了工钱。")
+        edition = self.write("publish", sources=[ref], **chapter)["head"]
+        self.write("polish", slot=ref["slot"], text="后来核准的原文。")
+        self.write("polish", slot=edition, text="她把工钱交了回去。")
+        self.assertEqual(self.call("read", slot=edition)["sources"], [ref])
+        self.assertEqual(self.call("read", **ref)["text"], scene["scene"])
+        self.assertEqual(self.call("read", slot=ref["slot"])["text"], "后来核准的原文。")
+        with self.assertRaisesRegex(ValueError, "Source changed"):
+            self.write("polish", slot=edition, text="重编。", sources=[ref])
+        with self.assertRaisesRegex(ValueError, "Unknown source"):
+            self.write("polish", slot=edition, text="重编。", sources=[dict(slot=edition, revision=edition)])
+        latest = self.call("material", volume=volume)["scenes"][0]
+        updated = dict(slot=latest["slot"], revision=latest["revision"])
+        with self.assertRaisesRegex(ValueError, "Unknown page revision"):
+            self.call("read", branch="earlier", **updated)
+        self.write("polish", slot=edition, text="重编。", sources=[updated])
+        self.assertEqual(self.call("read", slot=edition)["sources"], [updated])
+        self.assertNotIn(ref["slot"], self.call("export")["text"])
+
     def test_forks_and_fresh_luck(self):
         self.call("mark", name="渡井前")
         with patch.object(engine, "die", side_effect=[3, 19]) as rng:

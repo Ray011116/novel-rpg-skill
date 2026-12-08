@@ -4,13 +4,13 @@
 
 ## 从开始到成章
 
-1. `{"op":"init","title":"新作"}` 默认自建，可带 setting、opening、facts；opening 为 volume、chapter、text 三个字符串。玩家指定现成故事时才传安装包的 starter ID。存在的作品用 resume。默认 branch 为 main。
+1. `{"op":"init","title":"新作"}` 是兼容旧版的建档格式。新团加 `"session":true` 将开场保存为实录。可带 setting、opening、facts；opening 为 volume、chapter、text 三个字符串。玩家指定现成故事时才传安装包的 starter ID。存在的作品用 resume。默认 branch 为 main。
 2. `{"op":"resume","viewer":"gm"}` 返回 head、短现场和 pending。面向角色时用角色 ID。始终按该角色知识回答；GM 可访问幕后资料。读取设定.md 获取创作约定。将角色能感知的现场记为它可见的事实。
 3. 正式写操作带唯一 request（重试用原请求）和刚读到的 expected（head）。先提交行动；凡主动新行动都重新读取 head。示例：
 ```json
 {"op":"act","request":"bridge-01","expected":"替换为当前head","intent":"用卷轴救人","roll":{"key":"潮井/横渡/用卷救人/水位一格","stakes":"成功拉住伙伴，失败被迫退回；卷轴均消耗","dc":12,"rank":2,"modifier":0},"facts":[{"key":"scroll","value":"0","audience":["*"]}],"effects":{"success":[{"key":"rescue","value":"伙伴已上岸","audience":["*"]}],"failure":[{"key":"rescue","value":"小队退回平台","audience":["*"]}]}}
 ```
-4. act 返回新 head 与结果；如果返回 replayed 或会话中断就 resume。默认 pending；此时必须先写该结果的正文。例如 `{"op":"finish","request":"write-01","expected":"最新head","action":"pending.action 的值","text":"在这里接着写小说正文。"}`。通常省略 volume、chapter，自动续在当前分支同一章；首段默认第一卷、第一章。换章时传新 chapter，换卷时传新 volume 并可命名首章。连续同名卷章在导出时只显示一个章题；正文里直接写场景。无骰行动略去 roll；仅登记已完成的幕后行动可传 pending:false。
+4. act 返回 head 和已定结果，未完成时 resume 返回 pending。用 record 完成同一行动，将玩家读到的完整现场写到实录，text 里保留关键原话、当时线索和反应，菜单单独保存。例如 `{"op":"record","request":"bridge-scene","expected":"当前head","action":"pending.action","volume":"第一卷","text":"这里是呈现给玩家的现场。","choices":["赶船，放弃这堂课","留下学点灯，改乘晚船","都不满意，自行输入"]}`。第一幕在 init 带同格式 choices，场外问题用 note 带 choices；具体问题写进现场或选项，使它离开旧对话也能读懂。编号从 1 开始。resume 返回 choices，接受答案后将其含义及玩家指定的原话写入 act.intent。choices 仅在确实等待输入时传。无骰行动省略 roll，纯幕后行动可用 pending:false。旧版 finish、已有正文和中断行动仍可读取。
 5. 一项事实有稳定 key、value、audience，可加 tags、pinned。受伤、痊愈、转手等用同 key 更新。value:null 表示终止。每项认知分别建键。可见范围 [] 仅主持，["player"] 仅主角，["misa","player"] 两人，["*"] 在场所有角色均已知才用。已生效的物品、关系、承诺、在场者、时间、展现的证据以及引文来源由主持记入。使用不同 fact key 记录真相、误认与公开资料。
 6. `note` 提交 facts；可用来改正记录或标记原话，保留历史。only GM 资料用 []。隐藏判定用 roll.hidden:true；揭晓后记 reveal:行动节点号 为 true。correct 需 action、adjust、reason，可带纠错后的 facts，保留原骰；涉及多章先由玩家裁定。规则版本保存在每次行动中。
 
@@ -29,3 +29,11 @@
 - `{"op":"length","volume":"第一卷"}` 核算当前分支该卷已定稿正文，也可指定 chapter 或省略筛选统计全书。han 为汉字数，nonspace 为含标点的非空白字符数，passages 为匹配的正文段落文件数。卷章名称用 index 中的原名。统计排除标题、旧修订和复盘。
 - export 默认输出干净正文，加 to 写入新文件；review:true 增加复盘，已封存的暗掷可在揭晓后回看；明确接受全部剧透时用 spoilers:true。
 - backup + to（作品目录外的新 ZIP）导出一致备份；还原到新的空目录，resume 验证。旧格式先保留原件并备份再升级，玩法变更单独取得玩家同意。v1 只识别自身格式。
+
+## 卷末写作命令
+
+- `{"op":"material","branch":"main","volume":"第一卷","offset":0,"limit":8}` 按当前分支的现场顺序返回 scenes、total、head。用已读条数递增 offset，直到读完。每条含 slot、revision、chapter、scene，符合公开条件时也含行动意图、当时对玩家公开的状态变化和判定结果。旧作品的既有段落与本卷实录都可用。章节成稿、菜单与 GM 备忘不会混进素材。
+- `{"op":"publish","volume":"第一卷","chapter":"第一章 灯下","text":"成稿……","sources":[{"slot":"素材条目的slot","revision":"同条目的revision"}],"request":"vol1-ch1","expected":"当前head"}` 保存一章可编辑的正文。每次用最新 head，重试用同一份请求。再次修改同章使用 polish。index 和 length 反映阅读版；有成稿的卷按成稿章导出，原始素材仍可从 material 读取。未成书的新实录留在实录目录。
+- `{"op":"export","volume":"第一卷","to":"第一卷-阅读版.md"}` 导出已写好的卷；MCP 接入时 to 只填新文件名。场外写作与导出均不提交角色行动。
+
+- 新版主持为每章填写 sources。脚本校验所引实录属于当前分支、版本仍一致、至少一幕属于本卷；跨卷回扣可附先前卷的出处。既有调用仍可省略 sources，旧章没有出处时按原稿核对。index 或 read 能取得成稿章的 sources。对一条出处调用 `{"op":"read","slot":"出处的slot","revision":"出处的revision"}` 可读取当时的原文，即使实录后来改过。polish / adopt 可传新的完整 sources；省略就沿用原出处。

@@ -47,6 +47,16 @@ def identifier(value, name="id"):
     return value
 
 
+def menu_fact(choices):
+    require(isinstance(choices, list) and choices, "Provide concrete options")
+    for choice in choices:
+        narrative(choice, "choice")
+    custom = "都不满意，自行输入"
+    suggestions = [choice for choice in choices if choice != custom]
+    require(suggestions, "Provide a concrete option before custom input")
+    return {"key": "ui.choice", "value": suggestions + [custom], "audience": ["player"]}
+
+
 def number(value, lo, hi):
     require(type(value) is int and lo <= value <= hi, f"Expected integer {lo}..{hi}")
     return value
@@ -100,7 +110,12 @@ def snapshot(db, head):
             facts[fact["key"]] = dict(fact, source=node)
         if "page" in event:
             page = event["page"]
-            pages[page["slot"]] = dict(page, source=node)
+            slot = page["slot"]
+            current = dict(page, source=node)
+            action = event.get("action") or pages.get(slot, {}).get("action")
+            if action:
+                current["action"] = action
+            pages[slot] = current
         if event["kind"] in ("act", "correct"):
             actions[node] = event
             pending = node if event.get("pending", True) else None
@@ -227,9 +242,16 @@ def make_page(root, db, node, data, slot=None):
         slot=slot or node,
         volume=identifier(data["volume"]),
         chapter=identifier(data["chapter"]),
-        file=f"正文/{node}.md",
+        file=f"{'实录' if data.get('source_type') == 'session' else '正文'}/{node}.md",
         hash=digest(content),
     )
+    if "source_type" in data:
+        page["source_type"] = data["source_type"]
+    if "action" in data:
+        page["action"] = data["action"]
+    if "sources" in data:
+        page["sources"] = data["sources"]
+    (root / page["file"]).parent.mkdir(exist_ok=True)
     # Unique path. Flush a complete file before publishing its reference in SQLite.
     with (root / page["file"]).open("x", encoding="utf-8", newline="\n") as out:
         out.write(content)
@@ -237,6 +259,26 @@ def make_page(root, db, node, data, slot=None):
         os.fsync(out.fileno())
     db.execute("INSERT OR IGNORE INTO manuscript VALUES(?,?)", (page["hash"], content))
     return page
+
+
+def edition_sources(refs, pages, volume):
+    """Pin the exact source versions read by the editor on this branch."""
+    require(isinstance(refs, list) and refs, "Expected chapter sources")
+    sources = []
+    seen = set()
+    volumes = set()
+    for ref in refs:
+        require(isinstance(ref, dict), "Expected a source slot and revision")
+        slot = identifier(ref.get("slot"), "source slot")
+        page = pages.get(slot)
+        require(page and page.get("source_type") != "edition", "Unknown source scene on this branch")
+        require(page["source"] == ref.get("revision"), "Source changed; reread material")
+        require(slot not in seen, "Duplicate source scene")
+        seen.add(slot)
+        volumes.add(page["volume"])
+        sources.append({"slot": slot, "revision": page["source"]})
+    require(volume in volumes, "Include a source scene from the chapter's volume")
+    return sources
 
 
 def change(root, db, branch, req):
@@ -260,6 +302,11 @@ def change(root, db, branch, req):
     facts, pages, actions, pending = snapshot(db, parent)
     node = uuid.uuid4().hex
     event = {"kind": kind, "facts": validate_facts(req.get("facts", []))}
+    if "choices" in req:
+        require(kind in ("record", "note"), "Choices belong to a scene or setup")
+        event["facts"] = validate_facts(event["facts"] + [menu_fact(req["choices"])])
+    elif (kind in ("correct", "record", "finish") or (kind == "act" and req.get("pending", True))) and facts.get("ui.choice", {}).get("value"):
+        event["facts"].append({"key": "ui.choice", "value": None, "audience": ["player"]})
     if kind == "act":
         require(not pending, "Finish pending action first: " + str(pending))
         event.update(
@@ -312,17 +359,30 @@ def change(root, db, branch, req):
         for _, previous in trail(db, parent):
             if previous.get("kind") == "finish" and previous["action"] == req["action"]:
                 event["replace_slot"] = previous["page"]["slot"]
-    elif kind == "finish":
+    elif kind in ("record", "finish"):
+        event["kind"] = "finish"
         require(pending and req["action"] == pending, "Action is not pending here")
         event["action"] = pending
         slot = actions[pending].get("replace_slot")
         if slot:
             checked_page(root, db, pages[slot])
-        previous = pages[slot] if slot else next(reversed(pages.values()), {})
+        previous = pages[slot] if slot else next((p for p in reversed(pages.values()) if p.get("source_type") != "edition"), {})
         volume = req.get("volume", previous.get("volume", "第一卷"))
         chapter = previous.get("chapter", "第一章") if volume == previous.get("volume") else "第一章"
-        page = dict(req, volume=volume, chapter=req.get("chapter", chapter))
+        page = dict(text=req["text"], volume=volume, chapter=req.get("chapter", chapter), action=pending)
+        if kind == "record" or (slot and previous.get("source_type") == "session"):
+            page["source_type"] = "session"
         event["page"] = make_page(root, db, node, page, slot)
+    elif kind == "publish":
+        require(not event["facts"], "Publishing cannot change story facts")
+        volume = identifier(req["volume"], "volume")
+        chapter = identifier(req["chapter"], "chapter")
+        require(any(p["volume"] == volume and p.get("source_type") != "edition" for p in pages.values()), "No source scenes for volume")
+        require(not any(p["volume"] == volume and p["chapter"] == chapter and p.get("source_type") == "edition" for p in pages.values()), "Chapter already published; use polish")
+        page = dict(volume=volume, chapter=chapter, text=req["text"], source_type="edition")
+        if "sources" in req:
+            page["sources"] = edition_sources(req["sources"], pages, volume)
+        event["page"] = make_page(root, db, node, page)
     elif kind in ("polish", "adopt"):
         oldpage = pages[req["slot"]]
         require(not event["facts"], "Edit facts through a separate correction")
@@ -338,9 +398,11 @@ def change(root, db, branch, req):
                 "INSERT OR REPLACE INTO acknowledged VALUES(?,?)",
                 (oldpage["file"], req["observed"]),
             )
-        event["page"] = make_page(
-            root, db, node, dict(oldpage, text=req["text"]), oldpage["slot"]
-        )
+        page = dict(oldpage, text=req["text"])
+        if "sources" in req:
+            require(page.get("source_type") == "edition", "Only editions cite source scenes")
+            page["sources"] = edition_sources(req["sources"], pages, page["volume"])
+        event["page"] = make_page(root, db, node, page, oldpage["slot"])
     else:
         require(kind == "note", "Unknown mutation")
     db.execute("INSERT INTO nodes VALUES(?,?,?)", (node, parent, dump(event)))
