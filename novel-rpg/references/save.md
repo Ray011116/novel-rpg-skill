@@ -1,5 +1,15 @@
 # 存档操作
 
+**重逢与逐字出处。** 在含原话的 init 开场或 record/finish 中给同一幕的每段重要对白各记一条 fact，例如
+
+```json
+{"key":"promise.station-key","value":"答应阿遥在末班车回来后还钥匙","audience":["player","阿遥"],"recall":{"people":["阿遥"],"places":["总站"],"promise":"open","quote":"等末班车回来，我就还你钥匙。"}}
+```
+
+quote 必须是当时实录里唯一匹配的连续原文；只给确实听见这段话的人。公开广播另记一条。兑现后以相同 key 更新摘要和 promise 为 fulfilled。人物可附别名，地点可附旧称。私人的猜测、书签保存在作品之外；导入旧笔记时用 memo、guess、bookmark 或 favorite 命名空间。
+
+重逢时以当前 branch 和接收者调用 `{"op":"recall","viewer":"阿遥","people":["阿遥"],"places":["总站"],"query":"交还钥匙"}`。items 只返回可见摘要及有见证的精确引文，slot 和 revision 指向当时版本。旧档仅有可见摘要时按转述使用。history 可供主持核实事实的历次变化；完整 read 是主持核稿工具，给角色转交材料时只使用 recall 的受众片段。
+
 从 Skill 所在目录执行 `python scripts/story.py WORK --input REQUEST.json`；也可将 UTF-8 JSON 从 stdin 传入。WORK 是作品目录。Windows 也可用带 sqlite3 的 py -3 或宿主提供的 Python 绝对路径；用 UTF-8 文件可避免管道编码差异。命令返回 JSON，非零退出表示未成功。一次一个请求。请求暂存文件放在作品目录外，不能给配角读取。所有正文与情报属于当前分支。
 
 ## 从开始到成章

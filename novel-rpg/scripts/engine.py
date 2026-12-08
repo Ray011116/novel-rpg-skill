@@ -151,6 +151,26 @@ def validate_facts(facts):
     return facts
 
 
+def bind_memories(facts, text=None):
+    """A quote is authorized only by a witnessed fact recorded with its scene."""
+    for fact in facts:
+        if "recall" not in fact:
+            continue
+        meta = fact["recall"]
+        require(isinstance(meta, dict) and isinstance(fact["value"], str), "Invalid memory")
+        for field in ("people", "places"):
+            names = meta.get(field, [])
+            require(isinstance(names, list) and len(names) <= 24 and all(
+                isinstance(n, str) and 0 < len(n.strip()) <= 100 for n in names
+            ), "Invalid memory subjects")
+        require(meta.get("promise") in (None, "open", "fulfilled"), "Invalid promise status")
+        if "quote" in meta:
+            quote = meta["quote"]
+            require(isinstance(quote, str) and 0 < len(quote.strip()) <= 1000
+                    and isinstance(text, str) and text.count(quote) == 1,
+                    "Quote must identify one exact passage in the recorded scene")
+
+
 def die():
     return secrets.randbelow(20) + 1
 
@@ -302,6 +322,7 @@ def change(root, db, branch, req):
     facts, pages, actions, pending = snapshot(db, parent)
     node = uuid.uuid4().hex
     event = {"kind": kind, "facts": validate_facts(req.get("facts", []))}
+    bind_memories(event["facts"], req.get("text") if kind in ("record", "finish") else None)
     if "choices" in req:
         require(kind in ("record", "note"), "Choices belong to a scene or setup")
         event["facts"] = validate_facts(event["facts"] + [menu_fact(req["choices"])])

@@ -19,6 +19,7 @@ from engine import (
     SCHEMA,
     allowed,
     branch_info,
+    bind_memories,
     change,
     checked_page,
     connect,
@@ -69,6 +70,7 @@ def build_opening(root, data):
         event = {"kind": "opening", "facts": facts}
         (root / "正文").mkdir(exist_ok=True)
         opening = data.get("opening", template.get("opening"))
+        bind_memories(facts, opening.get("text") if opening else None)
         if opening:
             page = {key: opening[key] for key in ("volume", "chapter", "text")}
             if data.get("session") is True:
@@ -161,6 +163,54 @@ def packet(root, db, head, data):
     if last and not query:
         output["last"] = {**last, "excerpt": checked_page(root, db, last)[-1200:]}
     return output
+
+
+def personal_note(fact):
+    return (fact["key"].split(".", 1)[0].split(":", 1)[0] in
+            {"favorite", "bookmark", "memo", "guess", "speculation", "private_note"}
+            or fact.get("kind") in ("favorite", "bookmark", "memo", "guess", "speculation"))
+
+
+def version_body(db, page):
+    return db.execute("SELECT body FROM manuscript WHERE hash=?", (page["hash"],)).fetchone()[0]
+
+
+def recall(db, head, viewer, query="", people=(), places=(), limit=8, facts=None):
+    """Rank branch-local, audience-approved facts before fetching any source text."""
+    if facts is None:
+        facts = snapshot(db, head)[0]
+    require(isinstance(query, str) and all(isinstance(group, (list, tuple)) and
+            all(isinstance(s, str) for s in group) for group in (people, places)), "Invalid recall query")
+    subjects = {s.casefold() for s in (*people, *places) if s}
+    ranked = []
+    for order, f in enumerate(facts.values()):
+        if not allowed(f, viewer) or personal_note(f) or not isinstance(f["value"], str):
+            continue
+        if f["key"].startswith(("desk.", "ui.", "plan.", "sheet.", "character:", "backstage.roll.")):
+            continue
+        meta = f.get("recall", {})
+        labels = {s.casefold() for s in (*meta.get("people", []), *meta.get("places", []),
+                  *f.get("tags", []), *f["audience"]) if s not in ("*", "gm", "player") and s}
+        summary = f["value"].casefold()
+        matches = sum(s in labels or s in summary for s in subjects)
+        mentions = sum(s in query.casefold() for s in labels)
+        if not (matches or mentions or (query and query.casefold() in summary)
+                or (not subjects and not query and meta.get("promise") == "open")):
+            continue
+        ranked.append(((matches + mentions, meta.get("promise") == "open", bool(meta), order), f))
+    items = []
+    for _, fact in sorted(ranked, key=lambda row: row[0], reverse=True)[:max(1, min(int(limit), 16))]:
+        rev = fact["source"]  # From this branch's snapshot, never a client-supplied revision.
+        event = json.loads(db.execute("SELECT data FROM nodes WHERE id=?", (rev,)).fetchone()[0])
+        page = event.get("page")
+        item = {"key": fact["key"], "revision": rev, "summary": fact["value"][:1000]}
+        if page and page.get("source_type") != "edition":
+            item.update(slot=page["slot"], volume=page["volume"], chapter=page["chapter"])
+            quote = fact.get("recall", {}).get("quote")
+            if quote and quote in version_body(db, page):
+                item["quote"] = quote
+        items.append(item)
+    return items
 
 
 def character_sheet(db, head, character):
@@ -355,8 +405,11 @@ def run(root, req):
             event = next((e for n, e in trail(db, head) if n == revision), {})
             page = event.get("page")
             require(page and page["slot"] == req["slot"], "Unknown page revision on this branch")
-            body = db.execute("SELECT body FROM manuscript WHERE hash=?", (page["hash"],)).fetchone()[0]
+            body = version_body(db, page)
             result = {**page, "source": revision, "text": body}
+        elif op == "recall":
+            result = {"items": recall(db, head, req.get("viewer", "player"), req.get("query", ""),
+                                      req.get("people", []), req.get("places", []), req.get("limit", 8))}
         elif op == "read":
             pages = snapshot(db, head)[1]
             page = pages[req["slot"]]

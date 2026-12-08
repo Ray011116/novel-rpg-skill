@@ -24,6 +24,32 @@ def fact(key, value, audience=None, tags=()):
 
 
 class Campaign(unittest.TestCase):
+    def test_recall_checks_recipient_branch_and_original_revision(self):
+        self.call("fork", name="before")
+        line = "等末班车回来，我就还你钥匙。"
+        action = self.write("act", intent="说话")
+        facts = [
+            dict(key="promise.key", value="答应还钥匙", audience=["player", "阿遥"],
+                 recall=dict(people=["阿遥"], places=["车站"], promise="open", quote=line)),
+            dict(key="weather", value="听见报站", tags=["车站"], audience=["*"],
+                 recall=dict(quote="各位请下车。")),
+            dict(key="guess.key", value="我的猜想", tags=["车站"], audience=["*"]),
+        ]
+        source = self.write("record", action=action["head"], text="各位请下车。她低声说：" + line,
+                            volume="第一卷", facts=facts)["head"]
+        self.write("polish", slot=source, text="这里是后来修订的稿子。")
+        self.write("note", facts=[dict(key="legacy", value="记得相约", tags=["车站"], audience=["*"])])
+        before = self.call("resume")["head"]
+        for viewer in ("gm", "player", "阿遥", "路人"):
+            items = self.call("recall", viewer=viewer, places=["车站"])["items"]
+            self.assertEqual(any(i.get("quote") == line and i["revision"] == source for i in items),
+                             viewer != "路人")
+            self.assertIn("各位请下车。", [i.get("quote") for i in items])
+            self.assertFalse(any(i["key"] == "guess.key" for i in items))
+            self.assertNotIn("quote", next(i for i in items if i["key"] == "legacy"))
+        self.assertFalse(self.call("recall", branch="before", people=["阿遥"])["items"])
+        self.assertEqual(self.call("resume")["head"], before)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
