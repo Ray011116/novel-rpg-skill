@@ -36,7 +36,7 @@ def audit(trials, copy, longbook, out):
     ]:
         root = (path / "work").resolve()
         facts, pages, rolls = inspect(root)
-        text = run(root, {"op": "export"})["text"]
+        text = run(root, {"op": "export", "preview": True})["text"]
         (out / (scenario + ".md")).write_text(text, encoding="utf-8")
         if scenario == "mystery":
             known = run(root, {"op": "role", "viewer": "wen"})["observations"]
@@ -71,7 +71,7 @@ def audit(trials, copy, longbook, out):
             )
         else:
             assert "阿穗" in text and "第一圈" in text
-            early = run(root, {"op": "export", "branch": "early"})["text"]
+            early = run(root, {"op": "export", "preview": True, "branch": "early"})["text"]
             assert "归来" not in early
             sister = str(run(root, {"op": "role", "viewer": "sister"})["observations"])
             assert (

@@ -91,7 +91,7 @@ class Entrypoints(unittest.TestCase):
                 message(1, "guide", {"file": "SKILL.md"}),
                 message(2, "story", {"request": {"op": "init", "starter": "mystery"}}),
                 message(3, "story", {"request": {"op": "role", "viewer": "wen"}}),
-                message(4, "story", {"request": {"op": "export", "to": "正文.md"}}),
+                message(4, "story", {"request": {"op": "export", "preview": True, "to": "正文.md"}}),
                 message(5, "story", {"request": {"op": "backup", "to": "备份.zip"}}),
             ]
             result = subprocess.run(

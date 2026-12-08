@@ -306,15 +306,29 @@ def material(root, db, head, req):
     return {"head": head, "volume": volume, "total": len(scenes), "scenes": entries}
 
 
+MIN_VOLUME_CHARS = 80_000
+
+
+def body_lines(text):
+    return (line for line in text.splitlines() if not re.match(r"^ {0,3}#{1,6}(?:\s|$)", line))
+
+
+def body_characters(text):
+    return sum(len("".join(line.split())) for line in body_lines(text))
+
+
+def require_complete_volume(volume, count):
+    require(count >= MIN_VOLUME_CHARS,
+            f"{volume}定稿正文 {count:,} 字，距成卷还差 {MIN_VOLUME_CHARS - count:,} 字。可导出试读稿。")
+
+
 def manuscript_length(root, db, head, req):
     han = nonspace = passages = 0
     for page in reading_pages(snapshot(db, head)[1]):
         if any(key in req and page[key] != req[key] for key in ("volume", "chapter")):
             continue
         passages += 1
-        for line in checked_page(root, db, page).splitlines():
-            if re.match(r"^ {0,3}#{1,6}(?:\s|$)", line):
-                continue
+        for line in body_lines(checked_page(root, db, page)):
             for char in line:
                 nonspace += not char.isspace()
                 han += char == "〇" or unicodedata.name(char, "").startswith(
@@ -336,13 +350,26 @@ def export(root, db, head, req):
         require(reading, "No manuscript for this volume; compile its material first")
     if not reading and pages and not req.get("review"):
         raise ValueError("Only session records exist; compile a volume first")
+    preview = req.get("preview") is True
+    complete = not preview and not req.get("review")
+    if preview:
+        lines[0] += " · 试读稿"
+    if complete:
+        require(reading, "还没有可成卷的正文")
+    counts = {}
     for page in reading:
         if page["volume"] != previous[0]:
             lines.append("## " + page["volume"])
         if (page["volume"], page["chapter"]) != previous:
             lines.append("### " + page["chapter"])
-        lines.append(checked_page(root, db, page))
+        text = checked_page(root, db, page)
+        lines.append(text)
+        if complete:
+            volume = page["volume"]
+            counts[volume] = counts.get(volume, 0) + body_characters(text)
         previous = (page["volume"], page["chapter"])
+    for volume, count in counts.items():
+        require_complete_volume(volume, count)
     if req.get("review"):
         lines.append("## 游玩复盘")
         for node, action in actions.items():

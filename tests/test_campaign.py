@@ -122,7 +122,7 @@ class Campaign(unittest.TestCase):
         self.assertTrue((self.root / "实录").is_dir())
         self.assertEqual(self.call("length")["passages"], 0)
         with self.assertRaisesRegex(ValueError, "compile"):
-            self.call("export", volume="第一卷")
+            self.call("export", preview=True, volume="第一卷")
         self.call("fork", at=start["head"], name="early")
         action = self.write("act", intent="等同事。原话：我等你签字。",
                             facts=[fact("班次", "夜班"), fact("幕后动机", "尚未揭晓", [])])
@@ -140,7 +140,7 @@ class Campaign(unittest.TestCase):
         self.assertNotIn("收卷", str(packet["scenes"]))
         self.write("publish", volume="第一卷", chapter="交班", text="工牌落在桌上。“我等你签字。”")
         self.assertEqual(self.call("material", volume="第一卷")["total"], 2)
-        exported = self.call("export", volume="第一卷")["text"]
+        exported = self.call("export", preview=True, volume="第一卷")["text"]
         self.assertIn("工牌落在桌上", exported)
         self.assertNotIn("仪表亮了", exported)
         self.assertNotIn("都不满意", exported)
@@ -156,8 +156,8 @@ class Campaign(unittest.TestCase):
         self.write("polish", slot=slot, text="成稿。")
         self.assertEqual(self.call("material", volume=volume)["scenes"][0]["slot"], original["slot"])
         self.assertEqual(self.call("index", branch="old")["pages"][0], original)
-        self.assertNotIn(original["chapter"], self.call("export")["text"])
-        self.assertIn("成稿。", self.call("export")["text"])
+        self.assertNotIn(original["chapter"], self.call("export", preview=True)["text"])
+        self.assertIn("成稿。", self.call("export", preview=True)["text"])
 
     def test_chapter_sources_survive_source_edits_and_respect_branches(self):
         volume = self.call("index")["volumes"][0]
@@ -181,7 +181,7 @@ class Campaign(unittest.TestCase):
             self.call("read", branch="earlier", **updated)
         self.write("polish", slot=edition, text="重编。", sources=[updated])
         self.assertEqual(self.call("read", slot=edition)["sources"], [updated])
-        self.assertNotIn(ref["slot"], self.call("export")["text"])
+        self.assertNotIn(ref["slot"], self.call("export", preview=True)["text"])
 
     def test_forks_and_fresh_luck(self):
         self.call("mark", name="渡井前")
@@ -261,8 +261,8 @@ class Campaign(unittest.TestCase):
             chapter="一",
             text="绳索拉紧，弥砂上岸。",
         )
-        self.assertNotIn("纸桥折断", self.call("export")["text"])
-        self.assertIn("纸桥折断", self.call("export", branch="original")["text"])
+        self.assertNotIn("纸桥折断", self.call("export", preview=True)["text"])
+        self.assertIn("纸桥折断", self.call("export", preview=True, branch="original")["text"])
 
     def test_hidden_roll_and_correction(self):
         with patch.object(engine, "die", return_value=11):
@@ -289,7 +289,7 @@ class Campaign(unittest.TestCase):
         body = "旧话，换了一种停顿。"
         (self.root / p["file"]).write_text(body, encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "changed externally"):
-            self.call("export")
+            self.call("export", preview=True)
         self.call(
             "adopt",
             expected=self.start,
@@ -298,10 +298,10 @@ class Campaign(unittest.TestCase):
             observed=engine.digest(body),
             text=body,
         )
-        self.assertIn(body, self.call("export")["text"])
-        self.assertNotIn(body, self.call("export", branch="old")["text"])
+        self.assertIn(body, self.call("export", preview=True)["text"])
+        self.assertNotIn(body, self.call("export", preview=True, branch="old")["text"])
         self.write("polish", slot=p["slot"], text="修订第二稿。")
-        self.assertIn("修订第二稿", self.call("export")["text"])
+        self.assertIn("修订第二稿", self.call("export", preview=True)["text"])
 
     def test_turns_share_a_chapter_until_an_explicit_break(self):
         self.root = self.root.parent / "原创"
@@ -320,7 +320,7 @@ class Campaign(unittest.TestCase):
         scene("另一个选择。", branch="early")
         self.assertEqual(self.call("resume")["last"]["chapter"], "第一章")
         self.assertEqual(self.call("resume", branch="early")["last"]["volume"], "第一卷")
-        text = self.call("export")["text"]
+        text = self.call("export", preview=True)["text"]
         self.assertEqual([line for line in text.splitlines() if line.startswith("### ")],
                          ["### 第一章", "### 迟来的回答", "### 第一章"])
         self.assertNotIn("另一个选择", text)
@@ -336,6 +336,26 @@ class Campaign(unittest.TestCase):
         )
         self.assertEqual(self.call("length", branch="early"), before)
         self.assertEqual(self.call("length", chapter="不存在")["passages"], 0)
+
+    def test_volume_minimum_counts_punctuation_without_a_ceiling(self):
+        page = self.call("resume")["last"]
+        slot, volume = page["slot"], page["volume"]
+        prefix = "## 不计入字数的标题\n　\t"
+        body = "路！" * 39999 + "𠮷"
+        self.write("polish", slot=slot, text=prefix + body)
+        path = self.root.parent / "完整卷.md"
+        with self.assertRaisesRegex(ValueError, "79,999.*还差 1 字"):
+            self.call("export", volume=volume, to=str(path))
+        self.assertFalse(path.exists())
+        self.assertIn("试读稿", self.call("export", volume=volume, preview=True)["text"])
+        for count in (80000, 120001):
+            self.write("polish", slot=slot, text=prefix + body + "。" * (count - len(body)))
+            self.assertEqual(self.call("length", volume=volume)["nonspace"], count)
+            self.assertNotIn("试读稿", self.call("export", volume=volume)["text"])
+        act = self.write("act", intent="继续")
+        self.write("finish", action=act["head"], volume="后卷", chapter="河岸", text="到岸。")
+        with self.assertRaisesRegex(ValueError, "后卷"):
+            self.call("export")
 
     def test_cross_volume_resume_and_migration_package(self):
         line = "阿穗，剑穗要系两圈。"
@@ -401,7 +421,7 @@ class Campaign(unittest.TestCase):
         self.assertNotIn("窑里", player)
         self.assertEqual(self.call("read", slot=f["head"])["text"], line)
         self.call("fork", name="early", mark="借剑前")
-        self.assertNotIn("归还", self.call("export", branch="early")["text"])
+        self.assertNotIn("归还", self.call("export", preview=True, branch="early")["text"])
         early = self.call("resume", branch="early", viewer="gm")
         self.assertTrue(any(i["key"] == "identity" for i in early["facts"]))
         self.assertFalse(any(i["key"] == "actual" for i in early["facts"]))
@@ -410,7 +430,7 @@ class Campaign(unittest.TestCase):
         dest = Path(self.tmp.name) / "another-host"
         with ZipFile(archive) as z:
             z.extractall(dest)
-        self.assertEqual(run(dest, {"op": "export"}), self.call("export"))
+        self.assertEqual(run(dest, {"op": "export", "preview": True}), self.call("export", preview=True))
         with closing(sqlite3.connect(dest / "story.sqlite")) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.call("archive", branch="early", expected=early["head"])
@@ -462,7 +482,7 @@ class Campaign(unittest.TestCase):
             public = run(root, dict(op="resume"))
             self.assertNotIn("truth", [i["key"] for i in public["facts"]])
             self.assertTrue(public["last"]["excerpt"])
-            self.assertNotIn("判定", run(root, dict(op="export"))["text"])
+            self.assertNotIn("判定", run(root, dict(op="export", preview=True))["text"])
 
     def test_role_packet_and_default_branch(self):
         self.call("fork", name="new")
