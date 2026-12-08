@@ -190,7 +190,7 @@ def promise_origin(db, revision, key, viewer):
             origin = None
             if (allowed(fact, viewer) and not personal_note(fact) and fact["value"] is not None
                     and meta.get("promise") == "open" and meta.get("quote") and event.get("page")):
-                origin = (node, event["page"], meta["quote"])
+                origin = (node, event["page"], meta["quote"], fact["audience"])
     return origin
 
 
@@ -225,17 +225,20 @@ def recall(db, head, viewer, query="", people=(), places=(), limit=8, facts=None
         page = event.get("page")
         item = {"key": fact["key"], "revision": rev, "summary": fact["value"][:1000]}
         quote = fact.get("recall", {}).get("quote")
+        heard_by = fact["audience"]
         if fact.get("recall", {}).get("promise"):
             item["promise"] = fact["recall"]["promise"]
         if item.get("promise") == "fulfilled" and not quote:
             origin = promise_origin(db, rev, fact["key"], viewer)
             if origin:
-                item["revision"], page, quote = origin
+                item["revision"], page, quote, heard_by = origin
                 item["statusRevision"] = rev
         if page and page.get("source_type") != "edition":
             item.update(slot=page["slot"], volume=page["volume"], chapter=page["chapter"])
             if quote and quote in version_body(db, page):
                 item["quote"] = quote
+                if viewer == "gm":
+                    item["heardBy"] = heard_by
         items.append(item)
     return items
 

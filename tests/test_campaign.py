@@ -56,6 +56,8 @@ class Campaign(unittest.TestCase):
             result = self.call("recall", viewer=viewer, places=["车站"])["items"]
             promise = next(i for i in result if i["key"] == "promise.key")
             self.assertEqual(promise.get("quote"), line if viewer == "阿遥" else None)
+        gm = self.call("recall", viewer="gm", places=["车站"])["items"]
+        self.assertNotIn("路人", next(i for i in gm if i["key"] == "promise.key")["heardBy"])
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
